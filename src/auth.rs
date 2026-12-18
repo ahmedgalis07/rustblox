@@ -161,6 +161,9 @@ pub fn load_settings() -> Settings {
             .as_bool()
             .unwrap_or(def.start_minimized_to_tray),
         auto_close_roblox: v["auto_close_roblox"].as_bool().unwrap_or(true),
+        exit_when_game_ends: v["exit_when_game_ends"]
+            .as_bool()
+            .unwrap_or(def.exit_when_game_ends),
         notifications_silent: v["notifications_silent"].as_bool().unwrap_or(false),
         auto_check_updates: v["auto_check_updates"].as_bool().unwrap_or(true),
     }
@@ -205,6 +208,7 @@ pub fn save_settings(s: &Settings) {
         "start_with_windows": s.start_with_windows,
         "start_minimized_to_tray": s.start_minimized_to_tray,
         "auto_close_roblox": s.auto_close_roblox,
+        "exit_when_game_ends": s.exit_when_game_ends,
         "notifications_silent": s.notifications_silent,
         "auto_check_updates": s.auto_check_updates,
     });

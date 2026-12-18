@@ -38,11 +38,16 @@ fn main() -> eframe::Result<()> {
         return res;
     }
     updater::cleanup_old_binary();
-    // Started by a roblox-player: link from the website? Launch the game and exit.
+    // Started by a roblox-player: link from the website? Launch the game, then stay in the
+    // background (no window) until it ends so the Roblox app is closed the moment the
+    // player leaves. Exits as soon as the game is over.
     if let Some(uri) = args.get(1) {
         if uri.starts_with("roblox-player:") {
-            if let Err(e) = launch_from_uri(uri, false) {
-                log(&format!("Launch failed: {e}"));
+            let auto_close = auth::load_settings().auto_close_roblox;
+            match launch_from_uri(uri, auto_close) {
+                Ok(game) if auto_close => roblox_process::wait_for_game_end(game),
+                Ok(_) => {}
+                Err(e) => log(&format!("Launch failed: {e}")),
             }
             return Ok(());
         }
@@ -82,7 +87,7 @@ mod tests {
     use std::path::PathBuf;
     use crate::roblox_process::{
         extract_active_place_id_from_log, extract_player_exe_from_command,
-        inspect_player_log_text, parse_crash_handler_attachment, LogSessionState,
+        game_ended_in_log_chunk, inspect_player_log_text, parse_crash_handler_attachment, LogSessionState,
     };
 
     #[test]
@@ -133,6 +138,36 @@ mod tests {
             inspect_player_log_text(app_only, app_only.len() as u64),
             (LogSessionState::AppOnly, false)
         );
+    }
+
+    #[test]
+    fn detects_game_end_from_new_log_text() {
+        let mut seen_play = false;
+        // The app screen shown before the game starts is not the end of a game.
+        assert!(!game_ended_in_log_chunk(
+            "[FLog::SingleSurfaceApp] setStage: (stage:LuaApp)\n[FLog::SessionTransitionFSM] Entered app session.",
+            &mut seen_play
+        ));
+        assert!(!game_ended_in_log_chunk(
+            "[FLog::SingleSurfaceApp] launchUGCGame: (stage:Native).\n[FLog::SessionTransitionFSM] Entered play session.",
+            &mut seen_play
+        ));
+        assert!(seen_play);
+        assert!(!game_ended_in_log_chunk(
+            "[FLog::SessionTransitionFSM] Teleported.\n[FLog::SessionTransitionFSM] Entered play session.",
+            &mut seen_play
+        ));
+        assert!(!game_ended_in_log_chunk("[FLog::Output] some game output", &mut seen_play));
+        assert!(game_ended_in_log_chunk(
+            "[FLog::SingleSurfaceApp] returnToLuaApp: (stage:UGCGame).",
+            &mut seen_play
+        ));
+
+        let mut seen_play = true;
+        assert!(game_ended_in_log_chunk(
+            "[FLog::SessionTransitionFSM] Entered app session.",
+            &mut seen_play
+        ));
     }
 
     #[test]
