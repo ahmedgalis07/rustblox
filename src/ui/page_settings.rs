@@ -227,8 +227,13 @@ impl RustBlox {
                 ui.label(RichText::new("Roblox Client & Performance").size(17.0).strong());
                 ui.add_space(8.0);
                 let prev_fps = self.settings.target_fps;
-                let fps_label = |fps: Option<u32>| match fps {
-                    None => "Default".to_string(),
+                let low_cpu_on = self.settings.roblox_low_cpu;
+                let fps_label = move |fps: Option<u32>| match fps {
+                    None if low_cpu_on => format!(
+                        "Default ({} FPS, low-CPU)",
+                        crate::roblox_perf::LOW_CPU_DEFAULT_FPS
+                    ),
+                    None => "Default (no cap)".to_string(),
                     Some(999) => "999 FPS (Unlimited)".to_string(),
                     Some(n) => format!("{n} FPS"),
                 };
@@ -245,7 +250,8 @@ impl RustBlox {
                 if self.settings.target_fps != prev_fps {
                     save_settings(&self.settings);
                     self.player_path = find_player();
-                    self.status = match apply_fps_setting(self.settings.target_fps) {
+                    let _ = apply_fps_setting(self.settings.target_fps);
+                    self.status = match crate::roblox_perf::apply_framerate_cap_from_settings(&self.settings) {
                         Ok(()) => format!("Target FPS set to {}", fps_label(self.settings.target_fps)),
                         Err(e) => format!("Saved preference, but {e}"),
                     };
@@ -253,9 +259,103 @@ impl RustBlox {
                 ui.add_space(4.0);
                 small_text(
                     ui,
-                    "Writes DFIntTaskSchedulerTargetFps to ClientSettings\\ClientAppSettings.json (applied on launch)."
+                    "Sets Roblox's own Maximum Frame Rate before each launch. A lower cap is the biggest CPU saver."
                         .to_string(),
                 );
+
+                ui.add_space(10.0);
+                let prev_low_cpu = self.settings.roblox_low_cpu;
+                let prev_share = self.settings.roblox_cpu_share;
+                ui.checkbox(
+                    &mut self.settings.roblox_low_cpu,
+                    "Low-CPU mode for Roblox (60 FPS cap unless you pick one, fewer cores, lower priority)",
+                );
+                let cores_total = std::thread::available_parallelism()
+                    .map(|n| n.get() as u32)
+                    .unwrap_or(8);
+                let share_label = |pct: Option<u8>| {
+                    match crate::roblox_perf::cores_for_share(cores_total, pct) {
+                        None => "All cores".to_string(),
+                        Some(c) => format!("{}% ({c} of {cores_total} cores)", pct.unwrap_or(100)),
+                    }
+                };
+                ui.add_enabled_ui(self.settings.roblox_low_cpu, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("CPU cores Roblox can use:");
+                        egui::ComboBox::from_id_salt("roblox_cpu_share")
+                            .selected_text(share_label(self.settings.roblox_cpu_share))
+                            .show_ui(ui, |ui| {
+                                for opt in [None, Some(75u8), Some(50), Some(30)] {
+                                    ui.selectable_value(
+                                        &mut self.settings.roblox_cpu_share,
+                                        opt,
+                                        share_label(opt),
+                                    );
+                                }
+                            });
+                    });
+                });
+                let prev_strict = self.settings.roblox_strict_cpu_cap;
+                ui.add_enabled_ui(self.settings.roblox_low_cpu, |ui| {
+                    ui.checkbox(
+                        &mut self.settings.roblox_strict_cpu_cap,
+                        "Strict CPU cap: never go above that share (can drop below 60 FPS in heavy games)",
+                    );
+                });
+                let prev_ram = self.settings.roblox_ram_limit_mb;
+                let ram_label = |mb: Option<u32>| match mb {
+                    None => "No limit".to_string(),
+                    Some(mb) if mb % 1024 == 0 => format!("{} GB", mb / 1024),
+                    Some(mb) => format!("{mb} MB"),
+                };
+                ui.add_enabled_ui(self.settings.roblox_low_cpu, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Max RAM Roblox can use:");
+                        egui::ComboBox::from_id_salt("roblox_ram_limit")
+                            .selected_text(ram_label(self.settings.roblox_ram_limit_mb))
+                            .show_ui(ui, |ui| {
+                                for opt in [None, Some(3072u32), Some(2048), Some(1536), Some(1024)] {
+                                    ui.selectable_value(
+                                        &mut self.settings.roblox_ram_limit_mb,
+                                        opt,
+                                        ram_label(opt),
+                                    );
+                                }
+                            });
+                    });
+                });
+                if self.settings.roblox_low_cpu != prev_low_cpu
+                    || self.settings.roblox_cpu_share != prev_share
+                    || self.settings.roblox_ram_limit_mb != prev_ram
+                    || self.settings.roblox_strict_cpu_cap != prev_strict
+                {
+                    save_settings(&self.settings);
+                    let _ = crate::roblox_perf::apply_framerate_cap_from_settings(&self.settings);
+                    // Re-sync FastFlags so low texture quality follows the RAM limit.
+                    let _ = apply_fps_setting(self.settings.target_fps);
+                }
+                small_text(
+                    ui,
+                    "Caps Roblox at 60 FPS so it stops burning CPU on frames you can't see, and keeps it on fewer cores at lower priority. The RAM limit also switches Roblox to its lowest texture quality (applies next time Roblox starts) and caps physical memory in use: above it Windows moves memory out rather than refusing it, so Roblox may slow down in very large games but won't crash. Applies to a running game within a few seconds. Uses standard Windows limits, nothing is injected into Roblox."
+                        .to_string(),
+                );
+                let status = crate::roblox_perf::LAST_LIMIT_STATUS
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let status_txt = match status {
+                    crate::roblox_perf::STATUS_FULL => Some("Limits active on Roblox."),
+                    crate::roblox_perf::STATUS_PARTIAL => Some(
+                        "Only priority and cores could be set on Roblox (Windows refused the hard cap). Start Roblox from this launcher for the full limit.",
+                    ),
+                    crate::roblox_perf::STATUS_DENIED => Some(
+                        "Windows refused access to Roblox, so no limits are applied. Start Roblox from this launcher.",
+                    ),
+                    _ => None,
+                };
+                if self.settings.roblox_low_cpu {
+                    if let Some(t) = status_txt {
+                        ui.label(RichText::new(t).size(12.0).strong().color(accent_color(ui)));
+                    }
+                }
 
                 ui.add_space(12.0);
                 ui.separator();
@@ -405,7 +505,7 @@ impl RustBlox {
                 }
                 small_text(
                     ui,
-                    "Closes the Roblox desktop/tray app after leaving a game. Active only while BloxLite is running - closing BloxLite stops it completely so the official Roblox app runs normally."
+                    "Closes the Roblox app the instant you leave a game, so it never shows up. Works while BloxLite is open, and for games joined from the Roblox website (BloxLite waits in the background without a window, then exits when the game ends)."
                         .to_string(),
                 );
 
