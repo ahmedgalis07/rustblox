@@ -597,39 +597,6 @@ pub fn panel_chrome_fill(ui: &egui::Ui, settings: &Settings) -> Color32 {
     }
 }
 
-pub fn paint_glass_sheen(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    radius: u8,
-    p: Palette,
-) {
-    if !p.glass_edition || p.glass_highlight <= 0.01 || rect.width() < 12.0 || rect.height() < 10.0 {
-        return;
-    }
-    let h = (rect.height() * 0.28).clamp(8.0, 26.0);
-    let band = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + h));
-    let top_alpha = (18.0 * p.glass_highlight).round().clamp(4.0, 26.0) as u8;
-    painter.rect_filled(
-        band,
-        CornerRadius {
-            nw: radius,
-            ne: radius,
-            sw: 0,
-            se: 0,
-        },
-        Color32::from_rgba_unmultiplied(255, 255, 255, top_alpha),
-    );
-    let inset = (radius as f32 * 0.45).clamp(4.0, rect.width() * 0.25);
-    let rim_alpha = (55.0 + 95.0 * p.glass_highlight).round().clamp(30.0, 170.0) as u8;
-    painter.line_segment(
-        [
-            egui::pos2(rect.left() + inset, rect.top() + 0.8),
-            egui::pos2(rect.right() - inset, rect.top() + 0.8),
-        ],
-        egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, rim_alpha)),
-    );
-}
-
 fn rgb_to_hsv(rgb: [u8; 3]) -> (f32, f32, f32) {
     let r = rgb[0] as f32 / 255.0;
     let g = rgb[1] as f32 / 255.0;

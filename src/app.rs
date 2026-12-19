@@ -3532,7 +3532,6 @@ impl eframe::App for RustBlox {
         let mut do_search = false;
         let mut toggle_theme = false;
         let mut refresh_auth = false;
-        let mut tele_actions = crate::telemetry::TelemetryActions::default();
 
         // Left sidebar (only shown when logged in)
         if logged_in {
@@ -3606,10 +3605,6 @@ impl eframe::App for RustBlox {
                     if nav_item(ui, NavIcon::Settings, "Settings", matches!(page, Page::Settings)) {
                         acts.push(Action::Go(Page::Settings));
                     }
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                        ui.add_space(6.0);
-                        tele_actions = crate::telemetry::draw_sidebar_telemetry(ui, &mut self.settings);
-                    });
                 });
         }
 
@@ -4069,14 +4064,7 @@ impl eframe::App for RustBlox {
         if refresh_auth {
             self.sync_auth_session(true);
         }
-        if tele_actions.settings_changed {
-            save_settings(&self.settings);
-        }
-        if tele_actions.settings_changed || tele_actions.trim_ram_requested {
-            self.apply_runtime_resource_limits(tele_actions.trim_ram_requested);
-        } else {
-            self.enforce_ram_cache_budget(false);
-        }
+        self.enforce_ram_cache_budget(false);
 
         if logged_in {
             self.render_manual_game_modal(ui.ctx());
