@@ -73,8 +73,10 @@ pub fn parse_renderer_override(args: &[String], env_val: Option<&str>) -> Option
     match raw.trim().to_ascii_lowercase().as_str() {
         "dx12" | "wgpu-dx12" => Some(GraphicsTier::WgpuDx12Hardware),
         #[cfg(feature = "glow")]
-        "glow" => Some(GraphicsTier::GlowOpenGL),
+        "glow" | "gl" | "opengl" => Some(GraphicsTier::GlowOpenGL),
+        #[cfg(not(feature = "glow"))]
         "gl" | "opengl" | "glow" => Some(GraphicsTier::WgpuOpenGL),
+        "wgpu-gl" | "wgpu-opengl" => Some(GraphicsTier::WgpuOpenGL),
         "warp" | "software" | "dx12-warp" | "safe" => Some(GraphicsTier::WgpuDx12SafeWarp),
         "vulkan" | "wgpu" | "auto" => Some(GraphicsTier::WgpuAllBackends),
         _ => None,
@@ -82,10 +84,13 @@ pub fn parse_renderer_override(args: &[String], env_val: Option<&str>) -> Option
 }
 
 pub fn launch_tiers(override_tier: Option<GraphicsTier>) -> Vec<GraphicsTier> {
+    // Glow (plain OpenGL) comes first: it starts faster and uses far less
+    // memory than wgpu, which is plenty for a 2D launcher. wgpu backends
+    // remain as fallbacks for machines with broken OpenGL drivers.
     let default_order = [
-        GraphicsTier::WgpuDx12Hardware,
         #[cfg(feature = "glow")]
         GraphicsTier::GlowOpenGL,
+        GraphicsTier::WgpuDx12Hardware,
         GraphicsTier::WgpuOpenGL,
         GraphicsTier::WgpuDx12SafeWarp,
         GraphicsTier::WgpuAllBackends,
@@ -329,7 +334,7 @@ where
 pub fn show_startup_error_dialog(app_name: &str, details: &str, log_path: &str) {
     let title = format!("{app_name} — Unable to Start");
     let body = format!(
-        "RustBlox could not initialize any graphics backend on this PC.\n\n\
+        "BloxLite could not initialize any graphics backend on this PC.\n\n\
          Tried renderers:\n- {details}\n\n\
          Tip: Make sure your GPU drivers are installed/enabled, or try updating DirectX / OpenGL drivers.\n\n\
          Diagnostic log saved to:\n{log_path}"
@@ -374,10 +379,13 @@ mod tests {
             parse_renderer_override(&args_space, None),
             Some(GraphicsTier::WgpuDx12SafeWarp)
         );
+        assert_eq!(parse_renderer_override(&[], Some("opengl")), Some(expected_gl));
         assert_eq!(
-            parse_renderer_override(&[], Some("opengl")),
+            parse_renderer_override(&[], Some("wgpu-gl")),
             Some(GraphicsTier::WgpuOpenGL)
         );
+        #[cfg(feature = "glow")]
+        assert_eq!(launch_tiers(None)[0], GraphicsTier::GlowOpenGL);
     }
 
     #[test]

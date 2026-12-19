@@ -273,7 +273,7 @@ impl RustBlox {
                 let mut trim_now = false;
 
                 ui.horizontal(|ui| {
-                    ui.label("RustBlox RAM limit:");
+                    ui.label("BloxLite RAM limit:");
                     let cur_txt = self
                         .settings
                         .ram_limit_mb
@@ -330,7 +330,7 @@ impl RustBlox {
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label("RustBlox CPU limit:");
+                    ui.label("BloxLite CPU limit:");
                     let cur_txt = self
                         .settings
                         .cpu_limit_pct
@@ -376,7 +376,7 @@ impl RustBlox {
                 });
                 small_text(
                     ui,
-                    "Caps only RustBlox itself (also quick-tweakable from the bottom-left performance dock); Roblox games stay uncapped."
+                    "Caps only BloxLite itself (also quick-tweakable from the bottom-left performance dock); Roblox games stay uncapped."
                         .to_string(),
                 );
                 if limits_changed {
@@ -405,8 +405,28 @@ impl RustBlox {
                 }
                 small_text(
                     ui,
-                    "Closes the Roblox desktop/tray app after leaving a game. Active only while rustblox is running - closing rustblox stops it completely so the official Roblox app runs normally."
+                    "Closes the Roblox desktop/tray app after leaving a game. Active only while BloxLite is running - closing BloxLite stops it completely so the official Roblox app runs normally."
                         .to_string(),
+                );
+
+                ui.add_space(10.0);
+                if ui
+                    .checkbox(
+                        &mut self.settings.exit_when_game_ends,
+                        "Exit rustblox when the game ends",
+                    )
+                    .changed()
+                {
+                    save_settings(&self.settings);
+                    self.status = if self.settings.exit_when_game_ends {
+                        "rustblox will close itself after your game ends.".to_string()
+                    } else {
+                        "rustblox will stay open after your game ends.".to_string()
+                    };
+                }
+                small_text(
+                    ui,
+                    "Fully quits rustblox (not just to the tray) once you leave or close a game.".to_string(),
                 );
 
                 ui.add_space(10.0);
@@ -526,7 +546,7 @@ impl RustBlox {
                 if ui
                     .checkbox(
                         &mut self.settings.discord_rpc_show_idle,
-                        "Show \"Browsing RustBlox\" while in the launcher",
+                        "Show \"Browsing BloxLite\" while in the launcher",
                     )
                     .changed()
                 {
@@ -615,7 +635,7 @@ impl RustBlox {
             if ui
                 .checkbox(
                     &mut self.settings.tray_enabled,
-                    "Keep RustBlox icon in the Windows system tray",
+                    "Keep BloxLite icon in the Windows system tray",
                 )
                 .changed()
             {
@@ -645,7 +665,7 @@ impl RustBlox {
                             self.tray_minimize_balloon_shown = true;
                             self.hide_to_tray(&ui.ctx().clone(), show_tip);
                         }
-                        if ui.button(RichText::new("Quit RustBlox").color(RED)).clicked() {
+                        if ui.button(RichText::new("Quit BloxLite").color(RED)).clicked() {
                             self.quit_app();
                         }
                     });
@@ -661,7 +681,7 @@ impl RustBlox {
             if ui
                 .checkbox(
                     &mut startup_enabled,
-                    "Start RustBlox automatically with Windows",
+                    "Start BloxLite automatically with Windows",
                 )
                 .changed()
             {
@@ -707,7 +727,7 @@ impl RustBlox {
             ui.add_space(4.0);
             small_text(
                 ui,
-                "Right-click the tray icon to open RustBlox, toggle Discord RPC, check updates, or quit.".to_string(),
+                "Right-click the tray icon to open BloxLite, toggle Discord RPC, check updates, or quit.".to_string(),
             );
             if let Some(err) = &self.startup_err {
                 ui.add_space(4.0);
@@ -1402,7 +1422,7 @@ impl RustBlox {
                 ui.label(RichText::new("Roblox Links").size(15.0).strong());
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Make rustblox open when you click Play on roblox.com.")
+                    RichText::new("Make BloxLite open when you click Play on roblox.com.")
                         .color(p.muted),
                 );
                 ui.add_space(4.0);
@@ -1412,7 +1432,7 @@ impl RustBlox {
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Use rustblox for Roblox links").clicked() {
+                    if ui.button("Use BloxLite for Roblox links").clicked() {
                         self.status = register().unwrap_or_else(|e| format!("Error: {e}"));
                         self.handler = handler_status();
                     }
@@ -1971,7 +1991,7 @@ impl RustBlox {
         card_frame(ui, 18).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("RustBlox Updates").size(17.0).strong());
+                ui.label(RichText::new("BloxLite Updates").size(17.0).strong());
                 ui.add_space(4.0);
                 egui::Frame::new()
                     .fill(p.surface_bg)
@@ -2010,21 +2030,21 @@ impl RustBlox {
             ui.add_space(4.0);
             small_text(
                 ui,
-                "Download new RustBlox versions and UI updates directly inside the app — only when you click Update."
+                "Download new BloxLite versions and UI updates directly inside the app — only when you click Update."
                     .to_string(),
             );
             ui.add_space(6.0);
             let prev_auto_check = self.settings.auto_check_updates;
             ui.checkbox(
                 &mut self.settings.auto_check_updates,
-                "Check for RustBlox updates on startup (never installs automatically)",
+                "Check for BloxLite updates on startup (never installs automatically)",
             );
             if self.settings.auto_check_updates != prev_auto_check {
                 save_settings(&self.settings);
                 self.status = if self.settings.auto_check_updates {
-                    "Startup RustBlox update checks enabled.".to_string()
+                    "Startup BloxLite update checks enabled.".to_string()
                 } else {
-                    "Startup RustBlox update checks disabled — click Check for Updates anytime."
+                    "Startup BloxLite update checks disabled — click Check for Updates anytime."
                         .to_string()
                 };
             }
@@ -2118,7 +2138,7 @@ impl RustBlox {
                                                 .corner_radius(7),
                                             )
                                             .on_hover_text(
-                                                "Applies patch in background without closing RustBlox",
+                                                "Applies patch in background without closing BloxLite",
                                             )
                                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                                             .clicked()
@@ -2143,7 +2163,7 @@ impl RustBlox {
                                                 .corner_radius(7),
                                             )
                                             .on_hover_text(
-                                                "Closes RustBlox, downloads update, and launches automatically",
+                                                "Closes BloxLite, downloads update, and launches automatically",
                                             )
                                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                                             .clicked()

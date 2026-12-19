@@ -59,58 +59,60 @@ fn harmonize_auto_border(bg_rgb: [u8; 3], dark: bool) -> Color32 {
 }
 
 impl Palette {
+    /// Roblox-app inspired surfaces: near-black canvas, soft charcoal cards,
+    /// no heavy borders, crisp white text with a cool grey secondary.
     pub fn of(dark: bool) -> Self {
         if dark {
-            let border = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
-            let card_bg = Color32::from_rgb(25, 28, 35);
+            let border = Color32::from_rgba_unmultiplied(255, 255, 255, 16);
+            let card_bg = Color32::from_rgb(29, 31, 36);
             Self {
-                bg: Color32::from_rgb(17, 19, 24),
+                bg: Color32::from_rgb(17, 18, 21),
                 card_bg,
-                surface_bg: Color32::from_rgb(33, 37, 46),
+                surface_bg: Color32::from_rgb(38, 40, 46),
                 border,
                 profile_border: border,
                 profile_card_bg: card_bg,
                 friends_border: border,
                 friends_card_bg: card_bg,
-                games_border: border,
-                text_border: Color32::from_rgba_unmultiplied(255, 255, 255, 36),
-                text: Color32::from_rgb(240, 242, 245),
-                muted: Color32::from_rgb(156, 163, 175),
-                placeholder: Color32::from_rgb(38, 42, 51),
-                selected_bg: Color32::from_rgb(44, 49, 60),
-                hover_bg: Color32::from_rgb(31, 35, 43),
-                extreme_bg: Color32::from_rgb(26, 29, 36),
-                widget_inactive: Color32::from_rgb(40, 45, 55),
-                widget_hovered: Color32::from_rgb(56, 62, 75),
+                games_border: Color32::TRANSPARENT,
+                text_border: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                text: Color32::from_rgb(247, 247, 248),
+                muted: Color32::from_rgb(178, 181, 190),
+                placeholder: Color32::from_rgb(36, 38, 44),
+                selected_bg: Color32::from_rgb(45, 47, 54),
+                hover_bg: Color32::from_rgb(33, 35, 40),
+                extreme_bg: Color32::from_rgb(27, 29, 33),
+                widget_inactive: Color32::from_rgb(38, 40, 46),
+                widget_hovered: Color32::from_rgb(52, 55, 62),
                 glass_edition: false,
                 glass_highlight: 0.0,
-                corner_radius: 12,
+                corner_radius: 8,
             }
         } else {
-            let border = Color32::from_rgb(220, 224, 232);
-            let card_bg = Color32::from_rgb(248, 249, 250);
+            let border = Color32::from_rgb(226, 228, 232);
+            let card_bg = Color32::from_rgb(247, 247, 248);
             Self {
                 bg: Color32::from_rgb(255, 255, 255),
                 card_bg,
-                surface_bg: Color32::from_rgb(241, 243, 245),
+                surface_bg: Color32::from_rgb(240, 241, 243),
                 border,
                 profile_border: border,
                 profile_card_bg: card_bg,
                 friends_border: border,
                 friends_card_bg: card_bg,
-                games_border: border,
-                text_border: Color32::from_rgb(204, 210, 222),
-                text: Color32::from_rgb(25, 25, 25),
-                muted: Color32::from_rgb(96, 97, 98),
-                placeholder: Color32::from_rgb(233, 236, 239),
-                selected_bg: Color32::from_rgb(232, 235, 239),
-                hover_bg: Color32::from_rgb(243, 245, 247),
-                extreme_bg: Color32::from_rgb(241, 243, 245),
-                widget_inactive: Color32::from_rgb(235, 238, 241),
-                widget_hovered: Color32::from_rgb(222, 226, 230),
+                games_border: Color32::TRANSPARENT,
+                text_border: Color32::from_rgb(208, 211, 218),
+                text: Color32::from_rgb(24, 26, 31),
+                muted: Color32::from_rgb(96, 99, 108),
+                placeholder: Color32::from_rgb(232, 233, 236),
+                selected_bg: Color32::from_rgb(232, 234, 238),
+                hover_bg: Color32::from_rgb(243, 244, 246),
+                extreme_bg: Color32::from_rgb(240, 241, 243),
+                widget_inactive: Color32::from_rgb(236, 237, 240),
+                widget_hovered: Color32::from_rgb(224, 226, 231),
                 glass_edition: false,
                 glass_highlight: 0.0,
-                corner_radius: 12,
+                corner_radius: 8,
             }
         }
     }
@@ -370,6 +372,10 @@ pub const GREEN: Color32 = Color32::from_rgb(0, 176, 111);
 pub const BLUE: Color32 = Color32::from_rgb(0, 162, 255);
 pub const ORANGE: Color32 = Color32::from_rgb(246, 136, 2);
 pub const RED: Color32 = Color32::from_rgb(210, 50, 50);
+/// Primary action blue, like the Play button in the Roblox app.
+pub const ROBLOX_BLUE: Color32 = Color32::from_rgb(51, 95, 255);
+/// BloxLite brand red, used by the logo and wordmark.
+pub const BRAND_RED: Color32 = Color32::from_rgb(214, 38, 58);
 
 pub fn compact(n: u64) -> String {
     let (v, s) = if n >= 1_000_000 {
@@ -465,27 +471,26 @@ pub fn install_fonts(ctx: &egui::Context) {
 pub fn brand_title(ui: &mut egui::Ui, size: f32, clickable: bool) -> egui::Response {
     let mut job = egui::text::LayoutJob::default();
     let font_id = egui::FontId::new(size, egui::FontFamily::Name("LogoBlack".into()));
-    let rust_red = Color32::from_rgb(220, 34, 34);
     let blox_color = if ui.visuals().dark_mode {
         Color32::WHITE
     } else {
-        Color32::BLACK
+        Color32::from_rgb(24, 26, 31)
     };
     job.append(
-        "RUST",
+        "Blox",
         0.0,
         egui::TextFormat {
             font_id: font_id.clone(),
-            color: rust_red,
+            color: blox_color,
             ..Default::default()
         },
     );
     job.append(
-        "BLOX",
+        "Lite",
         0.0,
         egui::TextFormat {
             font_id,
-            color: blox_color,
+            color: BRAND_RED,
             ..Default::default()
         },
     );
@@ -674,10 +679,8 @@ pub fn theme_accent(settings: &Settings) -> Color32 {
     }
     if settings.text_mode == TextColorMode::Green {
         GREEN
-    } else if dark {
-        GREEN
     } else {
-        BLUE
+        ROBLOX_BLUE
     }
 }
 
@@ -809,7 +812,7 @@ pub fn card_frame(ui: &egui::Ui, margin: i8) -> egui::Frame {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_dark_color, theme_accent, Palette, BLUE, GREEN};
+    use super::{is_dark_color, theme_accent, Palette, ROBLOX_BLUE};
     use crate::types::{BgMode, Settings};
     use eframe::egui::Color32;
 
@@ -830,10 +833,10 @@ mod tests {
         let mut s = Settings::default();
         s.dark = true;
         s.bg_mode = BgMode::ThemeDefault;
-        assert_eq!(theme_accent(&s), GREEN);
+        assert_eq!(theme_accent(&s), ROBLOX_BLUE);
 
         s.dark = false;
-        assert_eq!(theme_accent(&s), BLUE);
+        assert_eq!(theme_accent(&s), ROBLOX_BLUE);
 
         s.bg_mode = BgMode::SolidColor;
         s.bg_color = [184, 50, 95]; // rose theme -> red-dominant accent

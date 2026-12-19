@@ -17,7 +17,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     TerminateProcess,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -32,7 +32,7 @@ use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 use crate::api::{enc, post_csrf};
 use crate::auth::{data_dir, load_settings};
-use crate::types::Msg;
+use crate::types::{Msg, Settings};
 use eframe::egui;
 
 pub const CMD_KEY: &str = r"Software\Classes\roblox-player\shell\open\command";
@@ -429,18 +429,8 @@ fn last_pattern_offset(text: &str, patterns: &[&str]) -> Option<usize> {
 pub fn inspect_player_log_text(text: &str, total_len: u64) -> (LogSessionState, bool) {
     let is_handoff = text.contains("waitForNewPlayerProcess");
 
-    let play_markers = [
-        "[FLog::SessionTransitionFSM] Entered play session.",
-        "[FLog::SingleSurfaceApp] setStage: (stage:UGCGame)",
-        "[FLog::SingleSurfaceApp] launchUGCGame:",
-        "[FLog::SessionTransitionFSM] Teleported.",
-    ];
-    let app_markers = [
-        "[FLog::SessionTransitionFSM] Entered app session.",
-        "[FLog::SingleSurfaceApp] setStage: (stage:LuaApp)",
-    ];
-    let last_play = last_pattern_offset(text, &play_markers);
-    let last_app = last_pattern_offset(text, &app_markers);
+    let last_play = last_pattern_offset(text, &PLAY_MARKERS);
+    let last_app = last_pattern_offset(text, &APP_MARKERS);
     let has_play =
         last_play.is_some() || text.contains("returnToLuaApp: (stage:UGCGame)") || total_len > 32_768;
 
@@ -685,10 +675,8 @@ pub fn start_roblox_watcher(
 
                 let should_close = if auto_close {
                     match log_state {
-                        Some((LogSessionState::AppAfterPlay, _)) => {
-                            let first = seen_app_since.entry(p.pid).or_insert_with(Instant::now);
-                            first.elapsed() >= Duration::from_millis(800)
-                        }
+                        // The game just ended: close the Roblox app right away so it never shows up.
+                        Some((LogSessionState::AppAfterPlay, _)) => true,
                         Some((LogSessionState::TrayOnly, _)) => proc_age_ms >= 2_000,
                         Some((LogSessionState::AppOnly, false)) => {
                             if launch_age_ms >= 15_000 || explicit_app {
@@ -745,24 +733,233 @@ pub fn start_roblox_watcher(
                 let _ = tx.send(Msg::RobloxSessionUpdated(active_playing_place));
                 ctx.request_repaint();
             }
-            thread::sleep(Duration::from_millis(if auto_close { 500 } else { 1500 }));
+            // Poll faster while a game is running so the post-game app is caught immediately.
+            let wait_ms = match (auto_close, active_playing_place.is_some()) {
+                (true, true) => 250,
+                (true, false) => 500,
+                _ => 1500,
+            };
+            thread::sleep(Duration::from_millis(wait_ms));
         }
     });
 }
 
-pub fn launch_from_uri(uri: &str, preclean_tray: bool) -> Result<(), String> {
+/// The Roblox player process started by [`launch_from_uri`].
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchedGame {
+    pub pid: u32,
+    pub launched_ms: u64,
+}
+
+/// Everything that must happen before Roblox starts: find the player, write
+/// FastFlags once, and close a leftover Roblox tray process.
+fn prepare_launch(preclean_tray: bool) -> Result<(PathBuf, Settings), String> {
     let settings = load_settings();
-    let _ = apply_fps_setting(settings.target_fps);
-    if preclean_tray && settings.auto_close_roblox && close_tray_roblox_processes() > 0 {
-        thread::sleep(Duration::from_millis(100));
-    }
     let player = find_player()
         .ok_or("Roblox is not installed. Install it once from roblox.com first.")?;
-    Command::new(player)
+    if let Some(dir) = player.parent() {
+        let cfg = crate::fastflags::load_fastflags();
+        let _ = crate::fastflags::sync_to_version_dir(dir, &cfg, settings.target_fps, &[]);
+    }
+    if preclean_tray && settings.auto_close_roblox && close_tray_roblox_processes() > 0 {
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok((player, settings))
+}
+
+fn spawn_player(player: &Path, uri: &str) -> Result<LaunchedGame, String> {
+    let launched_ms = now_unix_ms();
+    let child = Command::new(player)
         .arg(uri)
         .spawn()
         .map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(LaunchedGame {
+        pid: child.id(),
+        launched_ms,
+    })
+}
+
+pub fn launch_from_uri(uri: &str, preclean_tray: bool) -> Result<LaunchedGame, String> {
+    let (player, _) = prepare_launch(preclean_tray)?;
+    spawn_player(&player, uri)
+}
+
+const STILL_ACTIVE_CODE: u32 = 259;
+
+/// An open handle used to check whether a process is still running.
+struct ProcWatch(HANDLE);
+
+impl ProcWatch {
+    fn open(pid: u32) -> Option<Self> {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+        (!h.is_null()).then_some(Self(h))
+    }
+
+    fn alive(&self) -> bool {
+        let mut code: u32 = 0;
+        unsafe { GetExitCodeProcess(self.0, &mut code) != FALSE && code == STILL_ACTIVE_CODE }
+    }
+}
+
+impl Drop for ProcWatch {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+const PLAY_MARKERS: [&str; 4] = [
+    "[FLog::SessionTransitionFSM] Entered play session.",
+    "[FLog::SingleSurfaceApp] setStage: (stage:UGCGame)",
+    "[FLog::SingleSurfaceApp] launchUGCGame:",
+    "[FLog::SessionTransitionFSM] Teleported.",
+];
+const APP_MARKERS: [&str; 2] = [
+    "[FLog::SessionTransitionFSM] Entered app session.",
+    "[FLog::SingleSurfaceApp] setStage: (stage:LuaApp)",
+];
+
+/// Looks at newly written log text and says whether the game has just ended
+/// (Roblox is going back to its app). `seen_play` remembers whether a game was
+/// ever entered, so the app screen shown before a game starts is not mistaken
+/// for the end of one.
+pub fn game_ended_in_log_chunk(text: &str, seen_play: &mut bool) -> bool {
+    if text.contains("returnToLuaApp") {
+        return true;
+    }
+    let last_play = last_pattern_offset(text, &PLAY_MARKERS);
+    let last_app = last_pattern_offset(text, &APP_MARKERS);
+    if last_play.is_some() {
+        *seen_play = true;
+    }
+    match (last_app, last_play) {
+        (Some(app), Some(play)) => app > play,
+        (Some(_), None) => *seen_play,
+        _ => false,
+    }
+}
+
+/// Reads only the new part of a Roblox log each time it is polled.
+struct LogTail {
+    path: PathBuf,
+    offset: u64,
+    carry: Vec<u8>,
+    seen_play: bool,
+}
+
+impl LogTail {
+    const CARRY: usize = 128;
+
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            offset: 0,
+            carry: Vec::new(),
+            seen_play: false,
+        }
+    }
+
+    fn poll_game_ended(&mut self) -> bool {
+        let Ok(mut f) = fs::File::open(&self.path) else {
+            return false;
+        };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < self.offset {
+            self.offset = 0;
+            self.carry.clear();
+        }
+        if len == self.offset || f.seek(SeekFrom::Start(self.offset)).is_err() {
+            return false;
+        }
+        let mut bytes = std::mem::take(&mut self.carry);
+        let before = bytes.len();
+        if f.read_to_end(&mut bytes).is_err() {
+            bytes.truncate(before);
+            self.carry = bytes;
+            return false;
+        }
+        self.offset += (bytes.len() - before) as u64;
+        let ended = game_ended_in_log_chunk(&String::from_utf8_lossy(&bytes), &mut self.seen_play);
+        let keep_from = bytes.len().saturating_sub(Self::CARRY);
+        self.carry = bytes.split_off(keep_from);
+        ended
+    }
+}
+
+/// Watches one Roblox player process. Kills it the moment its log shows the
+/// game ended, and returns once the process is gone.
+fn watch_game_process(pid: u32, launched_ms: u64) {
+    let Some(proc) = ProcWatch::open(pid) else {
+        return;
+    };
+    let start_ms = match read_process_start_ms(proc.0) {
+        0 => launched_ms,
+        ms => ms,
+    };
+    let logs_dir = roblox_logs_dir();
+    let begun = Instant::now();
+    let mut last_lookup: Option<Instant> = None;
+    let mut tail: Option<LogTail> = None;
+    while proc.alive() {
+        if tail.is_none() && last_lookup.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
+            last_lookup = Some(Instant::now());
+            let (_, crash_logs) = enumerate_roblox_processes();
+            let path = match crash_logs.get(&pid) {
+                Some(p) if p.exists() => Some(p.clone()),
+                // The crash handler usually names the exact log within a second or two.
+                // If it does not, fall back to matching the log by start time.
+                _ if begun.elapsed() >= Duration::from_secs(4) => {
+                    let me = RbxProc {
+                        pid,
+                        start_ms,
+                        cmdline: String::new(),
+                    };
+                    find_player_log_for_proc(&me, &crash_logs, logs_dir.as_deref())
+                }
+                _ => None,
+            };
+            tail = path.map(LogTail::new);
+        }
+        if tail.as_mut().is_some_and(LogTail::poll_game_ended) {
+            // The setting may have been turned off while the game was running.
+            if load_settings().auto_close_roblox && terminate_roblox_process(pid) {
+                crate::auth::log(&format!("Game ended: closed Roblox app (pid {pid})."));
+            }
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// After the watched process is gone, finds a Roblox player that took over the
+/// game (Roblox sometimes hands a launch to another process).
+fn find_follow_up_player(watched: &HashSet<u32>, launched_ms: u64, handoff_window: bool) -> Option<u32> {
+    let (procs, crash_logs) = enumerate_roblox_processes();
+    let logs_dir = roblox_logs_dir();
+    procs
+        .iter()
+        .filter(|p| !watched.contains(&p.pid))
+        .find(|p| {
+            if p.start_ms > 0 && p.start_ms + 1_000 >= launched_ms {
+                return true;
+            }
+            handoff_window
+                && find_player_log_for_proc(p, &crash_logs, logs_dir.as_deref())
+                    .is_some_and(|log| inspect_player_log(&log).0 == LogSessionState::Playing)
+        })
+        .map(|p| p.pid)
+}
+
+/// Blocks until the game started by [`launch_from_uri`] is over. Closes the
+/// Roblox app as soon as the player leaves the game, so it never opens.
+pub fn wait_for_game_end(game: LaunchedGame) {
+    let mut watched: HashSet<u32> = HashSet::new();
+    let mut current = Some(game.pid);
+    while let Some(pid) = current.take() {
+        watched.insert(pid);
+        watch_game_process(pid, game.launched_ms);
+        let handoff_window = now_unix_ms().saturating_sub(game.launched_ms) < 20_000;
+        current = find_follow_up_player(&watched, game.launched_ms, handoff_window);
+    }
 }
 
 pub fn build_place_launcher_url(
@@ -812,6 +1009,8 @@ fn launch_authenticated_target(
     private_server_code: Option<&str>,
     cookie: &str,
 ) -> Result<String, String> {
+    // Get Roblox ready on another thread while the launch ticket is fetched.
+    let prep = thread::spawn(|| prepare_launch(true));
     let resp = post_csrf(
         "https://auth.roblox.com/v1/authentication-ticket",
         serde_json::json!({}),
@@ -830,8 +1029,14 @@ fn launch_authenticated_target(
         "roblox-player:1+launchmode:play+gameinfo:{ticket}+launchtime:{ms}+placelauncherurl:{}+robloxLocale:en_us+gameLocale:en_us",
         enc(&launcher_url)
     );
-    let _ = crate::fastflags::sync_saved_fastflags_before_launch();
-    launch_from_uri(&uri, true)?;
+    let (player, settings) = prep
+        .join()
+        .map_err(|_| "Could not prepare Roblox for launch".to_string())??;
+    let game = spawn_player(&player, &uri)?;
+    if settings.auto_close_roblox {
+        // Close the Roblox app the instant this game ends.
+        thread::spawn(move || wait_for_game_end(game));
+    }
     Ok(if private_server_code.is_some_and(|s| !s.trim().is_empty()) {
         "Joining private server...".to_string()
     } else if job_id.is_some_and(|s| !s.trim().is_empty()) {
@@ -852,11 +1057,11 @@ pub fn handler_status() -> String {
     if let Ok(me) = env::current_exe() {
         let mine = format!("\"{}\" \"%1\"", me.display());
         if current.eq_ignore_ascii_case(&mine) {
-            return "rustblox (this app)".to_string();
+            return "BloxLite (this app)".to_string();
         }
     }
     if current.to_ascii_lowercase().contains("rustblox") {
-        "rustblox (another path)".to_string()
+        "BloxLite (another path)".to_string()
     } else {
         "Default Roblox launcher".to_string()
     }
@@ -875,7 +1080,7 @@ pub fn register() -> Result<String, String> {
     }
     fs::write(data_dir().join("original_command.txt"), &current).map_err(|e| e.to_string())?;
     key.set_value("", &mine).map_err(|e| e.to_string())?;
-    Ok("rustblox now opens Roblox links".to_string())
+    Ok("BloxLite now opens Roblox links".to_string())
 }
 
 pub fn restore() -> Result<String, String> {
