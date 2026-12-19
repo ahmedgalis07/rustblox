@@ -54,6 +54,16 @@ pub struct Settings {
     pub exit_when_game_ends: bool,
     pub notifications_silent: bool,
     pub auto_check_updates: bool,
+    /// Keep RobloxPlayerBeta light on the CPU: below-normal process priority
+    /// and a limit on how much of the CPU it may use (`roblox_cpu_share`).
+    pub roblox_low_cpu: bool,
+    /// Share of CPU cores Roblox may run on in low-CPU mode, in percent
+    /// (None = all cores).
+    pub roblox_cpu_share: Option<u8>,
+    /// Max RAM (working set) for Roblox in low-CPU mode, in MB.
+    pub roblox_ram_limit_mb: Option<u32>,
+    /// Also hard-throttle Roblox to `roblox_cpu_share` (can drop FPS).
+    pub roblox_strict_cpu_cap: bool,
 }
 
 impl Default for Settings {
@@ -88,6 +98,10 @@ impl Default for Settings {
             exit_when_game_ends: false,
             notifications_silent: false,
             auto_check_updates: true,
+            roblox_low_cpu: true,
+            roblox_cpu_share: Some(30),
+            roblox_ram_limit_mb: Some(1024),
+            roblox_strict_cpu_cap: false,
         }
     }
 }

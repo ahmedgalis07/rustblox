@@ -166,6 +166,23 @@ pub fn load_settings() -> Settings {
             .unwrap_or(def.exit_when_game_ends),
         notifications_silent: v["notifications_silent"].as_bool().unwrap_or(false),
         auto_check_updates: v["auto_check_updates"].as_bool().unwrap_or(true),
+        roblox_low_cpu: v["roblox_low_cpu"].as_bool().unwrap_or(def.roblox_low_cpu),
+        roblox_strict_cpu_cap: v["roblox_strict_cpu_cap"].as_bool().unwrap_or(def.roblox_strict_cpu_cap),
+        roblox_ram_limit_mb: match v.get("roblox_ram_limit_mb") {
+            None => def.roblox_ram_limit_mb,
+            Some(x) => x
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map(|n| n.clamp(512, 16384)),
+        },
+        roblox_cpu_share: match v.get("roblox_cpu_share") {
+            None => def.roblox_cpu_share,
+            Some(x) => x
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .map(|n| n.clamp(10, 100))
+                .filter(|&n| n < 100),
+        },
     }
 }
 
@@ -211,6 +228,10 @@ pub fn save_settings(s: &Settings) {
         "exit_when_game_ends": s.exit_when_game_ends,
         "notifications_silent": s.notifications_silent,
         "auto_check_updates": s.auto_check_updates,
+        "roblox_low_cpu": s.roblox_low_cpu,
+        "roblox_cpu_share": s.roblox_cpu_share,
+        "roblox_ram_limit_mb": s.roblox_ram_limit_mb,
+        "roblox_strict_cpu_cap": s.roblox_strict_cpu_cap,
     });
     if let Ok(text) = serde_json::to_string_pretty(&v) {
         let _ = fs::write(data_dir().join("settings.json"), text);
