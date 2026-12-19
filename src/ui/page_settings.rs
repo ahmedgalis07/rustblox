@@ -405,8 +405,28 @@ impl RustBlox {
                 }
                 small_text(
                     ui,
-                    "Closes the Roblox desktop/tray app after leaving a game. Active only while rustblox is running - closing rustblox stops it completely so the official Roblox app runs normally."
+                    "Closes the Roblox app the instant you leave a game, so it never shows up. Works while rustblox is open, and for games joined from the Roblox website (rustblox waits in the background without a window, then exits when the game ends)."
                         .to_string(),
+                );
+
+                ui.add_space(10.0);
+                if ui
+                    .checkbox(
+                        &mut self.settings.exit_when_game_ends,
+                        "Exit rustblox when the game ends",
+                    )
+                    .changed()
+                {
+                    save_settings(&self.settings);
+                    self.status = if self.settings.exit_when_game_ends {
+                        "rustblox will close itself after your game ends.".to_string()
+                    } else {
+                        "rustblox will stay open after your game ends.".to_string()
+                    };
+                }
+                small_text(
+                    ui,
+                    "Fully quits rustblox (not just to the tray) once you leave or close a game.".to_string(),
                 );
 
                 ui.add_space(10.0);

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use crate::auth::{data_dir, load_settings};
+use crate::auth::data_dir;
 use crate::roblox_process::find_player;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -408,12 +408,6 @@ pub fn sync_client_fastflags(
         .parent()
         .ok_or_else(|| "Could not determine Roblox version directory".to_string())?;
     sync_to_version_dir(version_dir, cfg, target_fps, removed_keys)
-}
-
-pub fn sync_saved_fastflags_before_launch() -> Result<(), String> {
-    let cfg = load_fastflags();
-    let settings = load_settings();
-    sync_client_fastflags(&cfg, settings.target_fps, &[])
 }
 
 #[cfg(test)]

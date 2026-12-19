@@ -89,6 +89,28 @@ pub fn parse_ureq_err(err: ureq::Error) -> String {
     }
 }
 
+/// Last CSRF token Roblox gave us, with the cookie it belongs to. Reusing it saves
+/// the extra "403, here is your token" round trip on every POST (including launches).
+fn csrf_cache() -> &'static Mutex<Option<(String, String)>> {
+    static CACHE: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn cached_csrf(cookie: Option<&str>) -> Option<String> {
+    let key = cookie.unwrap_or("");
+    let guard = csrf_cache().lock().ok()?;
+    guard
+        .as_ref()
+        .filter(|(c, _)| c == key)
+        .map(|(_, token)| token.clone())
+}
+
+fn store_csrf(cookie: Option<&str>, token: &str) {
+    if let Ok(mut guard) = csrf_cache().lock() {
+        *guard = Some((cookie.unwrap_or("").to_string(), token.to_string()));
+    }
+}
+
 pub fn send_csrf(
     method: &str,
     url: &str,
@@ -96,18 +118,41 @@ pub fn send_csrf(
     cookie: Option<&str>,
     referer: Option<&str>,
 ) -> Result<ureq::Response, String> {
-    match build_json_req(method, url, cookie, referer, None).send_json(body.clone()) {
+    let cached = cached_csrf(cookie);
+    match build_json_req(method, url, cookie, referer, cached.as_deref()).send_json(body.clone()) {
         Ok(resp) => Ok(resp),
         Err(ureq::Error::Status(403, resp)) => {
-            if let Some(token) = resp.header("x-csrf-token").map(str::to_string) {
-                build_json_req(method, url, cookie, referer, Some(&token))
-                    .send_json(body)
-                    .map_err(parse_ureq_err)
-            } else {
-                Err("403 Forbidden (missing CSRF token)".to_string())
+            match resp.header("x-csrf-token").map(str::to_string) {
+                Some(token) if cached.as_deref() != Some(token.as_str()) => {
+                    store_csrf(cookie, &token);
+                    build_json_req(method, url, cookie, referer, Some(&token))
+                        .send_json(body)
+                        .map_err(parse_ureq_err)
+                }
+                Some(_) => Err(parse_ureq_err(ureq::Error::Status(403, resp))),
+                None => Err("403 Forbidden (missing CSRF token)".to_string()),
             }
         }
         Err(e) => Err(parse_ureq_err(e)),
+    }
+}
+
+/// Gets a CSRF token and opens the connection to Roblox's auth server ahead of
+/// time, so pressing Play skips those round trips. Does nothing if a token for
+/// this account is already cached.
+pub fn prewarm_launch(cookie: &str) {
+    if cached_csrf(Some(cookie)).is_some() {
+        return;
+    }
+    let url = "https://auth.roblox.com/v1/authentication-ticket";
+    // Without a token Roblox answers 403 and hands one back; no ticket is made.
+    if let Err(ureq::Error::Status(403, resp)) =
+        build_json_req("POST", url, Some(cookie), Some("https://www.roblox.com/"), None)
+            .send_json(serde_json::json!({}))
+    {
+        if let Some(token) = resp.header("x-csrf-token") {
+            store_csrf(Some(cookie), token);
+        }
     }
 }
 
