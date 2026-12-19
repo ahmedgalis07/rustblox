@@ -409,7 +409,7 @@ pub fn sync_client_fastflags(
         .ok_or_else(|| "Could not determine Roblox version directory".to_string())?;
     // Low-CPU mode with a RAM limit also uses Roblox's lowest texture quality
     // (allowlisted flags), which is what actually cuts Roblox's memory use.
-    let settings = load_settings();
+    let settings = crate::auth::load_settings();
     if settings.roblox_low_cpu && settings.roblox_ram_limit_mb.is_some() && !cfg.low_quality_textures {
         let mut cfg = cfg.clone();
         cfg.low_quality_textures = true;
