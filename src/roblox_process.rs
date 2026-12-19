@@ -348,9 +348,9 @@ pub fn terminate_roblox_process(pid: u32) -> bool {
 }
 
 /// Name shown on the Roblox game window's title bar and taskbar button.
-pub const PLAYER_WINDOW_TITLE: &str = "RustBlox";
+pub const PLAYER_WINDOW_TITLE: &str = "BloxLite";
 
-/// RustBlox's own icon (embedded by build.rs as resource 1), loaded once at
+/// The app's own icon (embedded by build.rs as resource 1), loaded once at
 /// the big and small sizes Windows uses for title bars and the taskbar.
 fn rustblox_icons() -> (HICON, HICON) {
     static ICONS: OnceLock<(usize, usize)> = OnceLock::new();
@@ -398,7 +398,7 @@ unsafe extern "system" fn enum_brand_pid_window(hwnd: HWND, lparam: LPARAM) -> B
     TRUE
 }
 
-/// Shows "RustBlox" (and RustBlox's icon) on a running Roblox player's window.
+/// Shows "BloxLite" (and the app's own icon) on a running Roblox player's window.
 /// Only the window's caption and icon change; Roblox's files and memory are
 /// never touched. Cheap to call repeatedly: it does nothing once applied, and
 /// re-applies if Roblox resets the title (e.g. after a teleport).
