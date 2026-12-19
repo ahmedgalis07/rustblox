@@ -20,9 +20,13 @@ use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     TerminateProcess,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    EnumWindows, GetSystemMetrics, GetWindow, GetWindowTextW, GetWindowThreadProcessId, HICON,
+    ICON_BIG, ICON_SMALL, IMAGE_ICON, IsWindowVisible, LR_SHARED, LoadImageW, PostMessageW,
+    SM_CXICON, SM_CXSMICON, SendMessageW, SetWindowTextW, WM_CLOSE, WM_SETICON, GW_OWNER,
 };
+use std::sync::OnceLock;
 use winreg::enums::*;
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
@@ -343,6 +347,72 @@ pub fn terminate_roblox_process(pid: u32) -> bool {
     ctx.posted
 }
 
+/// Name shown on the Roblox game window's title bar and taskbar button.
+pub const PLAYER_WINDOW_TITLE: &str = "RustBlox";
+
+/// RustBlox's own icon (embedded by build.rs as resource 1), loaded once at
+/// the big and small sizes Windows uses for title bars and the taskbar.
+fn rustblox_icons() -> (HICON, HICON) {
+    static ICONS: OnceLock<(usize, usize)> = OnceLock::new();
+    let (big, small) = *ICONS.get_or_init(|| unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        let load = |metric| {
+            let size = GetSystemMetrics(metric);
+            LoadImageW(module, 1 as _, IMAGE_ICON, size, size, LR_SHARED) as usize
+        };
+        (load(SM_CXICON), load(SM_CXSMICON))
+    });
+    (big as HICON, small as HICON)
+}
+
+struct BrandWinCtx {
+    pid: u32,
+    title: Vec<u16>,
+    icons: (HICON, HICON),
+}
+
+unsafe extern "system" fn enum_brand_pid_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    unsafe {
+        let ctx = &*(lparam as *const BrandWinCtx);
+        let mut win_pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut win_pid);
+        // Only the visible, unowned top-level window: that's the game window.
+        if win_pid != ctx.pid || IsWindowVisible(hwnd) == FALSE || !GetWindow(hwnd, GW_OWNER).is_null()
+        {
+            return TRUE;
+        }
+        let mut buf = [0u16; 64];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+        // title is NUL-terminated; compare without the terminator.
+        if buf[..len] != ctx.title[..ctx.title.len() - 1] {
+            SetWindowTextW(hwnd, ctx.title.as_ptr());
+            let (big, small) = ctx.icons;
+            if !big.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, big as LPARAM);
+            }
+            if !small.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, small as LPARAM);
+            }
+        }
+    }
+    TRUE
+}
+
+/// Shows "RustBlox" (and RustBlox's icon) on a running Roblox player's window.
+/// Only the window's caption and icon change; Roblox's files and memory are
+/// never touched. Cheap to call repeatedly: it does nothing once applied, and
+/// re-applies if Roblox resets the title (e.g. after a teleport).
+pub fn brand_roblox_window(pid: u32) {
+    let ctx = BrandWinCtx {
+        pid,
+        title: PLAYER_WINDOW_TITLE.encode_utf16().chain(Some(0)).collect(),
+        icons: rustblox_icons(),
+    };
+    unsafe {
+        EnumWindows(Some(enum_brand_pid_window), (&raw const ctx) as LPARAM);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogSessionState {
     TrayOnly,
@@ -659,12 +729,15 @@ pub fn start_roblox_watcher(
                             ctx.request_repaint();
                         }
                     }
-                } else if !auto_close && !is_playing && reported_pids.insert(p.pid) {
-                    let _ = tx.send(Msg::RobloxBackgroundDetected {
-                        pid: p.pid,
-                        is_playing,
-                    });
-                    ctx.request_repaint();
+                } else {
+                    brand_roblox_window(p.pid);
+                    if !auto_close && !is_playing && reported_pids.insert(p.pid) {
+                        let _ = tx.send(Msg::RobloxBackgroundDetected {
+                            pid: p.pid,
+                            is_playing,
+                        });
+                        ctx.request_repaint();
+                    }
                 }
             }
             if last_sent_session != Some(active_playing_place) {
