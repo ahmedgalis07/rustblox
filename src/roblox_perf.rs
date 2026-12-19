@@ -26,13 +26,14 @@ pub fn effective_fps_cap(settings: &Settings) -> Option<u32> {
 }
 
 /// How many cores Roblox may use for a CPU share in percent, or `None` for
-/// no limit. Always leaves Roblox at least 2 cores so games stay smooth.
+/// no limit. Rounds down so Roblox stays at or under the share, but always
+/// leaves it at least 2 cores so games stay smooth.
 pub fn cores_for_share(total_cores: u32, share_pct: Option<u8>) -> Option<u8> {
     let pct = u32::from(share_pct?.clamp(10, 100));
     if pct >= 100 || total_cores <= 2 {
         return None;
     }
-    let cores = ((total_cores * pct + 50) / 100).max(2);
+    let cores = (total_cores * pct / 100).max(2);
     if cores >= total_cores {
         None
     } else {
@@ -257,5 +258,8 @@ mod tests {
         assert_eq!(cores_for_share(2, Some(50)), None);
         assert_eq!(cores_for_share(8, None), None);
         assert_eq!(cores_for_share(3, Some(75)), Some(2));
+        assert_eq!(cores_for_share(8, Some(30)), Some(2));
+        assert_eq!(cores_for_share(12, Some(30)), Some(3));
+        assert_eq!(cores_for_share(16, Some(30)), Some(4));
     }
 }

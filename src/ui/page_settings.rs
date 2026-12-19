@@ -280,7 +280,7 @@ impl RustBlox {
                         egui::ComboBox::from_id_salt("roblox_cpu_share")
                             .selected_text(share_label(self.settings.roblox_cpu_share))
                             .show_ui(ui, |ui| {
-                                for opt in [None, Some(75u8), Some(50), Some(25)] {
+                                for opt in [None, Some(75u8), Some(50), Some(30)] {
                                     ui.selectable_value(
                                         &mut self.settings.roblox_cpu_share,
                                         opt,

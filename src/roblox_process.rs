@@ -546,7 +546,7 @@ pub fn start_roblox_watcher(
         let mut tuned_pids: HashMap<u32, (bool, Option<u8>)> = HashMap::new();
         let mut tune_attempts: HashMap<u32, u8> = HashMap::new();
         let mut perf_settings_at: Option<Instant> = None;
-        let mut perf_settings: (bool, Option<u8>) = (true, Some(50));
+        let mut perf_settings: (bool, Option<u8>) = (true, Some(30));
         while !stop.load(Ordering::Relaxed) {
             let auto_close = enabled.load(Ordering::Relaxed);
             if !auto_close {

@@ -93,7 +93,7 @@ impl Default for Settings {
             notifications_silent: false,
             auto_check_updates: true,
             roblox_low_cpu: true,
-            roblox_cpu_share: Some(50),
+            roblox_cpu_share: Some(30),
         }
     }
 }
