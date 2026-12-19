@@ -61,6 +61,8 @@ pub struct Settings {
     pub roblox_cpu_share: Option<u8>,
     /// Max RAM (working set) for Roblox in low-CPU mode, in MB.
     pub roblox_ram_limit_mb: Option<u32>,
+    /// Also hard-throttle Roblox to `roblox_cpu_share` (can drop FPS).
+    pub roblox_strict_cpu_cap: bool,
 }
 
 impl Default for Settings {
@@ -97,6 +99,7 @@ impl Default for Settings {
             roblox_low_cpu: true,
             roblox_cpu_share: Some(30),
             roblox_ram_limit_mb: Some(1024),
+            roblox_strict_cpu_cap: false,
         }
     }
 }

@@ -19,10 +19,17 @@ use std::path::PathBuf;
 
 use crate::types::Settings;
 
-/// The cap that should be written before a launch: only one the user chose.
-/// Low-CPU mode never caps the frame rate.
+/// Frame-rate cap low-CPU mode uses when the user hasn't picked one. Most of
+/// an uncapped Roblox's CPU goes into frames above this that nobody sees.
+pub const LOW_CPU_DEFAULT_FPS: u32 = 60;
+
+/// The cap that should be written before a launch, if any.
 pub fn effective_fps_cap(settings: &Settings) -> Option<u32> {
-    settings.target_fps
+    match settings.target_fps {
+        Some(fps) => Some(fps),
+        None if settings.roblox_low_cpu => Some(LOW_CPU_DEFAULT_FPS),
+        None => None,
+    }
 }
 
 /// How many cores Roblox may use for a CPU share in percent, or `None` for
@@ -160,8 +167,10 @@ pub fn pick_affinity_mask(system_mask: usize, cores: u8) -> Option<usize> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RobloxLimits {
     pub low_cpu: bool,
-    /// Max CPU in percent of the whole machine (None = no limit).
+    /// Share of CPU cores Roblox may run on, in percent (None = all).
     pub cpu_share: Option<u8>,
+    /// Hard CPU-time cap in percent of the machine (None = not throttled).
+    pub hard_cap: Option<u8>,
     /// Max RAM (working set) in MB (None = no limit).
     pub ram_mb: Option<u32>,
 }
@@ -171,6 +180,9 @@ impl RobloxLimits {
         Self {
             low_cpu: s.roblox_low_cpu,
             cpu_share: s.roblox_cpu_share.filter(|_| s.roblox_low_cpu),
+            hard_cap: s
+                .roblox_cpu_share
+                .filter(|_| s.roblox_low_cpu && s.roblox_strict_cpu_cap),
             ram_mb: s.roblox_ram_limit_mb.filter(|_| s.roblox_low_cpu),
         }
     }
@@ -229,8 +241,8 @@ mod win {
         .as_ref()
     }
 
-    /// Sets the job's limits. The CPU limit is a hard cap on the total CPU
-    /// time of every process in the job. The RAM limit caps the working set
+    /// Sets the job's limits. The optional strict CPU limit is a hard cap on
+    /// the total CPU time of every process in the job (it can drop FPS). The RAM limit caps the working set
     /// (physical memory in use): above it Windows moves pages out instead of
     /// failing allocations, so Roblox slows down rather than crashing.
     unsafe fn configure_job(state: &mut JobState, limits: RobloxLimits) {
@@ -240,7 +252,7 @@ mod win {
         let h = state.handle as HANDLE;
         unsafe {
             let mut cpu: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
-            if let Some(pct) = limits.cpu_share.map(|p| p.clamp(5, 100)).filter(|&p| p < 100) {
+            if let Some(pct) = limits.hard_cap.map(|p| p.clamp(5, 100)).filter(|&p| p < 100) {
                 cpu.ControlFlags =
                     JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
                 cpu.Anonymous.CpuRate = u32::from(pct) * 100;
@@ -421,12 +433,15 @@ mod tests {
     }
 
     #[test]
-    fn low_cpu_never_caps_fps() {
+    fn low_cpu_defaults_to_60_fps() {
         let mut s = Settings::default();
         assert!(s.roblox_low_cpu);
-        assert_eq!(effective_fps_cap(&s), None);
+        assert_eq!(effective_fps_cap(&s), Some(60));
         s.target_fps = Some(144);
         assert_eq!(effective_fps_cap(&s), Some(144));
+        s.target_fps = None;
+        s.roblox_low_cpu = false;
+        assert_eq!(effective_fps_cap(&s), None);
     }
 
     #[test]

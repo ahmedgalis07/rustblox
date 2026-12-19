@@ -227,7 +227,12 @@ impl RustBlox {
                 ui.label(RichText::new("Roblox Client & Performance").size(17.0).strong());
                 ui.add_space(8.0);
                 let prev_fps = self.settings.target_fps;
-                let fps_label = |fps: Option<u32>| match fps {
+                let low_cpu_on = self.settings.roblox_low_cpu;
+                let fps_label = move |fps: Option<u32>| match fps {
+                    None if low_cpu_on => format!(
+                        "Default ({} FPS, low-CPU)",
+                        crate::roblox_perf::LOW_CPU_DEFAULT_FPS
+                    ),
                     None => "Default (no cap)".to_string(),
                     Some(999) => "999 FPS (Unlimited)".to_string(),
                     Some(n) => format!("{n} FPS"),
@@ -263,7 +268,7 @@ impl RustBlox {
                 let prev_share = self.settings.roblox_cpu_share;
                 ui.checkbox(
                     &mut self.settings.roblox_low_cpu,
-                    "Low-CPU mode for Roblox (does not cap FPS)",
+                    "Low-CPU mode for Roblox (60 FPS cap unless you pick one, fewer cores, lower priority)",
                 );
                 let cores_total = std::thread::available_parallelism()
                     .map(|n| n.get() as u32)
@@ -276,7 +281,7 @@ impl RustBlox {
                 };
                 ui.add_enabled_ui(self.settings.roblox_low_cpu, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Max CPU Roblox can use:");
+                        ui.label("CPU cores Roblox can use:");
                         egui::ComboBox::from_id_salt("roblox_cpu_share")
                             .selected_text(share_label(self.settings.roblox_cpu_share))
                             .show_ui(ui, |ui| {
@@ -289,6 +294,13 @@ impl RustBlox {
                                 }
                             });
                     });
+                });
+                let prev_strict = self.settings.roblox_strict_cpu_cap;
+                ui.add_enabled_ui(self.settings.roblox_low_cpu, |ui| {
+                    ui.checkbox(
+                        &mut self.settings.roblox_strict_cpu_cap,
+                        "Strict CPU cap: never go above that share (can drop below 60 FPS in heavy games)",
+                    );
                 });
                 let prev_ram = self.settings.roblox_ram_limit_mb;
                 let ram_label = |mb: Option<u32>| match mb {
@@ -315,14 +327,16 @@ impl RustBlox {
                 if self.settings.roblox_low_cpu != prev_low_cpu
                     || self.settings.roblox_cpu_share != prev_share
                     || self.settings.roblox_ram_limit_mb != prev_ram
+                    || self.settings.roblox_strict_cpu_cap != prev_strict
                 {
                     save_settings(&self.settings);
+                    let _ = crate::roblox_perf::apply_framerate_cap_from_settings(&self.settings);
                     // Re-sync FastFlags so low texture quality follows the RAM limit.
                     let _ = apply_fps_setting(self.settings.target_fps);
                 }
                 small_text(
                     ui,
-                    "Hard-caps Roblox's total CPU use and keeps it on fewer cores at lower priority. The RAM limit also switches Roblox to its lowest texture quality (applies next time Roblox starts) and caps physical memory in use: above it Windows moves memory out rather than refusing it, so Roblox may slow down in very large games but won't crash. Applies to a running game within a few seconds. Uses standard Windows limits, nothing is injected into Roblox."
+                    "Caps Roblox at 60 FPS so it stops burning CPU on frames you can't see, and keeps it on fewer cores at lower priority. The RAM limit also switches Roblox to its lowest texture quality (applies next time Roblox starts) and caps physical memory in use: above it Windows moves memory out rather than refusing it, so Roblox may slow down in very large games but won't crash. Applies to a running game within a few seconds. Uses standard Windows limits, nothing is injected into Roblox."
                         .to_string(),
                 );
                 let status = crate::roblox_perf::LAST_LIMIT_STATUS
