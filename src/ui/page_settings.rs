@@ -227,13 +227,8 @@ impl RustBlox {
                 ui.label(RichText::new("Roblox Client & Performance").size(17.0).strong());
                 ui.add_space(8.0);
                 let prev_fps = self.settings.target_fps;
-                let low_cpu_on = self.settings.roblox_low_cpu;
-                let fps_label = move |fps: Option<u32>| match fps {
-                    None if low_cpu_on => format!(
-                        "Default ({} FPS, low-CPU)",
-                        crate::roblox_perf::LOW_CPU_DEFAULT_FPS
-                    ),
-                    None => "Default".to_string(),
+                let fps_label = |fps: Option<u32>| match fps {
+                    None => "Default (no cap)".to_string(),
                     Some(999) => "999 FPS (Unlimited)".to_string(),
                     Some(n) => format!("{n} FPS"),
                 };
@@ -265,47 +260,45 @@ impl RustBlox {
 
                 ui.add_space(10.0);
                 let prev_low_cpu = self.settings.roblox_low_cpu;
+                let prev_share = self.settings.roblox_cpu_share;
                 ui.checkbox(
                     &mut self.settings.roblox_low_cpu,
-                    "Low-CPU mode for Roblox (60 FPS cap unless you pick one, lower process priority)",
+                    "Low-CPU mode for Roblox (does not cap FPS)",
                 );
-                if self.settings.roblox_low_cpu != prev_low_cpu {
-                    save_settings(&self.settings);
-                    let _ = crate::roblox_perf::apply_framerate_cap_from_settings(&self.settings);
-                }
                 let cores_total = std::thread::available_parallelism()
-                    .map(|n| n.get())
+                    .map(|n| n.get() as u32)
                     .unwrap_or(8);
-                let cores_label = |c: Option<u8>| match c {
-                    None => "All cores".to_string(),
-                    Some(n) => format!("{n} cores"),
+                let share_label = |pct: Option<u8>| {
+                    match crate::roblox_perf::cores_for_share(cores_total, pct) {
+                        None => "All cores".to_string(),
+                        Some(c) => format!("{}% ({c} of {cores_total} cores)", pct.unwrap_or(100)),
+                    }
                 };
-                let prev_cores = self.settings.roblox_cpu_cores;
-                ui.horizontal(|ui| {
-                    ui.label("Roblox CPU cores:");
-                    egui::ComboBox::from_id_salt("roblox_cpu_cores")
-                        .selected_text(cores_label(self.settings.roblox_cpu_cores))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.settings.roblox_cpu_cores, None, cores_label(None));
-                            for n in [2u8, 4, 6, 8] {
-                                if (n as usize) < cores_total {
+                ui.add_enabled_ui(self.settings.roblox_low_cpu, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Max CPU Roblox can use:");
+                        egui::ComboBox::from_id_salt("roblox_cpu_share")
+                            .selected_text(share_label(self.settings.roblox_cpu_share))
+                            .show_ui(ui, |ui| {
+                                for opt in [None, Some(75u8), Some(50), Some(25)] {
                                     ui.selectable_value(
-                                        &mut self.settings.roblox_cpu_cores,
-                                        Some(n),
-                                        cores_label(Some(n)),
+                                        &mut self.settings.roblox_cpu_share,
+                                        opt,
+                                        share_label(opt),
                                     );
                                 }
-                            }
-                        });
+                            });
+                    });
                 });
-                if self.settings.roblox_cpu_cores != prev_cores {
+                if self.settings.roblox_low_cpu != prev_low_cpu
+                    || self.settings.roblox_cpu_share != prev_share
+                {
                     save_settings(&self.settings);
                 }
                 small_text(
                     ui,
-                    format!(
-                        "Limits how many of your {cores_total} cores Roblox can use, so the rest of your PC stays responsive. Applies to running Roblox within a few seconds. Uses normal Windows priority/affinity, nothing is injected into Roblox."
-                    ),
+                    "Keeps Roblox off some of your CPU cores and at lower priority, so it uses less CPU and the rest of your PC stays responsive. Applies to a running game within a few seconds. Uses normal Windows priority and affinity, nothing is injected into Roblox."
+                        .to_string(),
                 );
 
                 ui.add_space(12.0);

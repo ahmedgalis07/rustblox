@@ -53,11 +53,12 @@ pub struct Settings {
     pub auto_close_roblox: bool,
     pub notifications_silent: bool,
     pub auto_check_updates: bool,
-    /// Keep RobloxPlayerBeta light on the CPU: frame-rate cap (60 unless the
-    /// user picked one) and below-normal process priority.
+    /// Keep RobloxPlayerBeta light on the CPU: below-normal process priority
+    /// and a limit on how much of the CPU it may use (`roblox_cpu_share`).
     pub roblox_low_cpu: bool,
-    /// Pin RobloxPlayerBeta to this many CPU cores (None = all cores).
-    pub roblox_cpu_cores: Option<u8>,
+    /// Share of CPU cores Roblox may run on in low-CPU mode, in percent
+    /// (None = all cores).
+    pub roblox_cpu_share: Option<u8>,
 }
 
 impl Default for Settings {
@@ -92,7 +93,7 @@ impl Default for Settings {
             notifications_silent: false,
             auto_check_updates: true,
             roblox_low_cpu: true,
-            roblox_cpu_cores: None,
+            roblox_cpu_share: Some(50),
         }
     }
 }

@@ -1,12 +1,15 @@
 //! Keeps RobloxPlayerBeta.exe light on the CPU using only supported,
 //! outside-the-process controls:
 //!
-//! * the frame-rate cap Roblox itself reads from `GlobalBasicSettings_*.xml`
-//!   (the same value as the in-game "Maximum Frame Rate" slider). The old
-//!   `DFIntTaskSchedulerTargetFps` FastFlag is no longer on Roblox's allowlist
-//!   and is ignored by current clients, so this is the cap that works;
 //! * Windows process priority and CPU affinity, set through the normal
 //!   Win32 APIs (what Task Manager's "Set priority" / "Set affinity" do).
+//!   Limiting the cores Roblox may run on caps its total CPU use without
+//!   capping its frame rate;
+//! * the user's own FPS limit, if they picked one, written to the
+//!   `FramerateCap` Roblox reads from `GlobalBasicSettings_*.xml` (the same
+//!   value as the in-game "Maximum Frame Rate" slider). The old
+//!   `DFIntTaskSchedulerTargetFps` FastFlag is no longer on Roblox's
+//!   allowlist and is ignored by current clients.
 //!
 //! Nothing here injects into, reads the memory of, or patches Roblox.
 
@@ -16,15 +19,24 @@ use std::path::PathBuf;
 
 use crate::types::Settings;
 
-/// Frame-rate cap used by low-CPU mode when the user hasn't picked one.
-pub const LOW_CPU_DEFAULT_FPS: u32 = 60;
-
-/// The cap that should be written before a launch, if any.
+/// The cap that should be written before a launch: only one the user chose.
+/// Low-CPU mode never caps the frame rate.
 pub fn effective_fps_cap(settings: &Settings) -> Option<u32> {
-    match settings.target_fps {
-        Some(fps) => Some(fps),
-        None if settings.roblox_low_cpu => Some(LOW_CPU_DEFAULT_FPS),
-        None => None,
+    settings.target_fps
+}
+
+/// How many cores Roblox may use for a CPU share in percent, or `None` for
+/// no limit. Always leaves Roblox at least 2 cores so games stay smooth.
+pub fn cores_for_share(total_cores: u32, share_pct: Option<u8>) -> Option<u8> {
+    let pct = u32::from(share_pct?.clamp(10, 100));
+    if pct >= 100 || total_cores <= 2 {
+        return None;
+    }
+    let cores = ((total_cores * pct + 50) / 100).max(2);
+    if cores >= total_cores {
+        None
+    } else {
+        u8::try_from(cores).ok()
     }
 }
 
@@ -143,11 +155,12 @@ pub fn pick_affinity_mask(system_mask: usize, cores: u8) -> Option<usize> {
     Some(mask)
 }
 
-/// Applies below-normal priority and (optionally) a core limit to one Roblox
-/// player process. Returns true if the process could be opened. Settings that
-/// are off restore the defaults (normal priority, all cores).
+/// In low-CPU mode, gives one Roblox player process below-normal priority and
+/// limits it to `share_pct` percent of the CPU cores. Returns true if the
+/// process could be opened. With low-CPU mode off it restores the defaults
+/// (normal priority, all cores).
 #[cfg(windows)]
-pub fn tune_roblox_process(pid: u32, low_cpu: bool, cores: Option<u8>) -> bool {
+pub fn tune_roblox_process(pid: u32, low_cpu: bool, share_pct: Option<u8>) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, FALSE};
     use windows_sys::Win32::System::Threading::{
         GetProcessAffinityMask, OpenProcess, SetPriorityClass, SetProcessAffinityMask,
@@ -174,7 +187,8 @@ pub fn tune_roblox_process(pid: u32, low_cpu: bool, cores: Option<u8>) -> bool {
         let mut proc_mask: usize = 0;
         let mut sys_mask: usize = 0;
         if GetProcessAffinityMask(h, &mut proc_mask, &mut sys_mask) != 0 && sys_mask != 0 {
-            let target = cores
+            let target = cores_for_share(sys_mask.count_ones(), share_pct)
+                .filter(|_| low_cpu)
                 .and_then(|n| pick_affinity_mask(sys_mask, n))
                 .unwrap_or(sys_mask);
             if target != proc_mask {
@@ -187,7 +201,7 @@ pub fn tune_roblox_process(pid: u32, low_cpu: bool, cores: Option<u8>) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn tune_roblox_process(_pid: u32, _low_cpu: bool, _cores: Option<u8>) -> bool {
+pub fn tune_roblox_process(_pid: u32, _low_cpu: bool, _share_pct: Option<u8>) -> bool {
     false
 }
 
@@ -226,13 +240,22 @@ mod tests {
     }
 
     #[test]
-    fn low_cpu_defaults_to_60() {
+    fn low_cpu_never_caps_fps() {
         let mut s = Settings::default();
-        assert_eq!(effective_fps_cap(&s), Some(60));
+        assert!(s.roblox_low_cpu);
+        assert_eq!(effective_fps_cap(&s), None);
         s.target_fps = Some(144);
         assert_eq!(effective_fps_cap(&s), Some(144));
-        s.target_fps = None;
-        s.roblox_low_cpu = false;
-        assert_eq!(effective_fps_cap(&s), None);
+    }
+
+    #[test]
+    fn cpu_share_to_cores() {
+        assert_eq!(cores_for_share(8, Some(50)), Some(4));
+        assert_eq!(cores_for_share(12, Some(75)), Some(9));
+        assert_eq!(cores_for_share(16, Some(25)), Some(4));
+        assert_eq!(cores_for_share(4, Some(25)), Some(2));
+        assert_eq!(cores_for_share(2, Some(50)), None);
+        assert_eq!(cores_for_share(8, None), None);
+        assert_eq!(cores_for_share(3, Some(75)), Some(2));
     }
 }
