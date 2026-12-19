@@ -23,8 +23,10 @@ use eframe::egui::{
 const WORKERS: usize = 6;
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 /// Prune the disk cache back to `PRUNE_TARGET` once it grows past `PRUNE_ABOVE`.
-const PRUNE_ABOVE: u64 = 300 * 1024 * 1024;
-const PRUNE_TARGET: u64 = 200 * 1024 * 1024;
+const PRUNE_ABOVE: u64 = 100 * 1024 * 1024;
+const PRUNE_TARGET: u64 = 80 * 1024 * 1024;
+/// Images not shown for this long are deleted, whatever the folder size.
+const MAX_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 #[derive(Clone)]
 enum Entry {
@@ -262,6 +264,10 @@ fn load_or_download(dir: &Path, uri: &str) -> Result<Arc<[u8]>, String> {
     let path = dir.join(cache_file_name(uri));
     if let Ok(bytes) = fs::read(&path) {
         if !bytes.is_empty() && sniff_mime(&bytes).is_some() {
+            // Mark it as used, so pruning only drops images that haven't been seen lately.
+            if let Ok(f) = fs::File::options().write(true).open(&path) {
+                let _ = f.set_modified(SystemTime::now());
+            }
             return Ok(bytes.into());
         }
         let _ = fs::remove_file(&path);
@@ -327,6 +333,11 @@ fn prune(dir: &Path) {
             })
         })
         .collect();
+    let now = SystemTime::now();
+    files.retain(|(t, _, path)| {
+        let unused = now.duration_since(*t).unwrap_or_default() > MAX_UNUSED;
+        !(unused && fs::remove_file(path).is_ok())
+    });
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     if total <= PRUNE_ABOVE {
         return;
@@ -413,6 +424,22 @@ mod tests {
         assert_eq!(sniff_mime(b"\x89PNG\r\n").as_deref(), Some("image/png"));
         assert_eq!(sniff_mime(b"RIFF\0\0\0\0WEBPVP8 ").as_deref(), Some("image/webp"));
         assert_eq!(sniff_mime(b"<html>"), None);
+    }
+
+    #[test]
+    fn prune_drops_unused_images() {
+        let dir = std::env::temp_dir().join(format!("rbx-prune-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let old = dir.join("old.img");
+        let fresh = dir.join("fresh.img");
+        fs::write(&old, b"x").unwrap();
+        fs::write(&fresh, b"x").unwrap();
+        let month_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 60 * 60);
+        fs::File::options().write(true).open(&old).unwrap().set_modified(month_ago).unwrap();
+        prune(&dir);
+        assert!(!old.exists());
+        assert!(fresh.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
