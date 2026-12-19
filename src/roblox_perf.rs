@@ -156,55 +156,235 @@ pub fn pick_affinity_mask(system_mask: usize, cores: u8) -> Option<usize> {
     Some(mask)
 }
 
-/// In low-CPU mode, gives one Roblox player process below-normal priority and
-/// limits it to `share_pct` percent of the CPU cores. Returns true if the
-/// process could be opened. With low-CPU mode off it restores the defaults
-/// (normal priority, all cores).
+/// What the launcher enforces on Roblox player processes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RobloxLimits {
+    pub low_cpu: bool,
+    /// Max CPU in percent of the whole machine (None = no limit).
+    pub cpu_share: Option<u8>,
+    /// Max RAM (working set) in MB (None = no limit).
+    pub ram_mb: Option<u32>,
+}
+
+impl RobloxLimits {
+    pub fn from_settings(s: &Settings) -> Self {
+        Self {
+            low_cpu: s.roblox_low_cpu,
+            cpu_share: s.roblox_cpu_share.filter(|_| s.roblox_low_cpu),
+            ram_mb: s.roblox_ram_limit_mb.filter(|_| s.roblox_low_cpu),
+        }
+    }
+}
+
+/// Result of the last attempt to limit a Roblox process, for the settings page.
+pub const STATUS_NONE: u8 = 0;
+pub const STATUS_FULL: u8 = 1;
+pub const STATUS_PARTIAL: u8 = 2;
+pub const STATUS_DENIED: u8 = 3;
+pub static LAST_LIMIT_STATUS: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(STATUS_NONE);
+
 #[cfg(windows)]
-pub fn tune_roblox_process(pid: u32, low_cpu: bool, share_pct: Option<u8>) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, FALSE};
+mod win {
+    use super::*;
+    use std::sync::{Mutex, OnceLock};
+    use windows_sys::Win32::Foundation::{CloseHandle, FALSE, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+        JobObjectCpuRateControlInformation, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+        JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_WORKINGSET,
+    };
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32EmptyWorkingSet, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
     use windows_sys::Win32::System::Threading::{
         GetProcessAffinityMask, OpenProcess, SetPriorityClass, SetProcessAffinityMask,
         BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SET_INFORMATION,
+        PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
     };
 
-    unsafe {
-        let h = OpenProcess(
-            PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
-            FALSE,
-            pid,
-        );
-        if h.is_null() {
-            return false;
-        }
-        let prio = if low_cpu {
-            BELOW_NORMAL_PRIORITY_CLASS
-        } else {
-            NORMAL_PRIORITY_CLASS
-        };
-        let _ = SetPriorityClass(h, prio);
+    struct JobState {
+        handle: isize,
+        applied: Option<RobloxLimits>,
+        /// Whether Windows accepted the RAM (working set) limit on the job.
+        ram_limit_ok: bool,
+    }
 
-        let mut proc_mask: usize = 0;
-        let mut sys_mask: usize = 0;
-        if GetProcessAffinityMask(h, &mut proc_mask, &mut sys_mask) != 0 && sys_mask != 0 {
-            let target = cores_for_share(sys_mask.count_ones(), share_pct)
-                .filter(|_| low_cpu)
-                .and_then(|n| pick_affinity_mask(sys_mask, n))
-                .unwrap_or(sys_mask);
-            if target != proc_mask {
-                let _ = SetProcessAffinityMask(h, target);
+    fn job() -> Option<&'static Mutex<JobState>> {
+        static JOB: OnceLock<Option<Mutex<JobState>>> = OnceLock::new();
+        JOB.get_or_init(|| unsafe {
+            let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if h.is_null() {
+                None
+            } else {
+                Some(Mutex::new(JobState {
+                    handle: h as isize,
+                    applied: None,
+                    ram_limit_ok: false,
+                }))
+            }
+        })
+        .as_ref()
+    }
+
+    /// Sets the job's limits. The CPU limit is a hard cap on the total CPU
+    /// time of every process in the job. The RAM limit caps the working set
+    /// (physical memory in use): above it Windows moves pages out instead of
+    /// failing allocations, so Roblox slows down rather than crashing.
+    unsafe fn configure_job(state: &mut JobState, limits: RobloxLimits) {
+        if state.applied == Some(limits) {
+            return;
+        }
+        let h = state.handle as HANDLE;
+        unsafe {
+            let mut cpu: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
+            if let Some(pct) = limits.cpu_share.map(|p| p.clamp(5, 100)).filter(|&p| p < 100) {
+                cpu.ControlFlags =
+                    JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+                cpu.Anonymous.CpuRate = u32::from(pct) * 100;
+            }
+            let _ = SetInformationJobObject(
+                h,
+                JobObjectCpuRateControlInformation,
+                (&raw const cpu).cast(),
+                std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+            );
+
+            let mut ext: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            if let Some(mb) = limits.ram_mb {
+                let max = (mb as usize).saturating_mul(1024 * 1024);
+                ext.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_WORKINGSET;
+                ext.BasicLimitInformation.MinimumWorkingSetSize = (64usize << 20).min(max / 4);
+                ext.BasicLimitInformation.MaximumWorkingSetSize = max;
+            }
+            let ok = SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                (&raw const ext).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) != 0;
+            state.ram_limit_ok = ok && limits.ram_mb.is_some();
+        }
+        state.applied = Some(limits);
+    }
+
+    unsafe fn set_priority_and_affinity(h: HANDLE, limits: RobloxLimits) {
+        unsafe {
+            let prio = if limits.low_cpu {
+                BELOW_NORMAL_PRIORITY_CLASS
+            } else {
+                NORMAL_PRIORITY_CLASS
+            };
+            let _ = SetPriorityClass(h, prio);
+            let mut proc_mask: usize = 0;
+            let mut sys_mask: usize = 0;
+            if GetProcessAffinityMask(h, &mut proc_mask, &mut sys_mask) != 0 && sys_mask != 0 {
+                let target = cores_for_share(sys_mask.count_ones(), limits.cpu_share)
+                    .and_then(|n| pick_affinity_mask(sys_mask, n))
+                    .unwrap_or(sys_mask);
+                if target != proc_mask {
+                    let _ = SetProcessAffinityMask(h, target);
+                }
             }
         }
-        CloseHandle(h);
     }
-    true
+
+    /// Applies `limits` to one Roblox player process: priority, cores, and
+    /// membership of the launcher's limit job (hard CPU cap + RAM cap).
+    pub fn limit_roblox_process(pid: u32, limits: RobloxLimits) -> bool {
+        unsafe {
+            let full = OpenProcess(
+                PROCESS_SET_QUOTA
+                    | PROCESS_TERMINATE
+                    | PROCESS_SET_INFORMATION
+                    | PROCESS_QUERY_LIMITED_INFORMATION,
+                FALSE,
+                pid,
+            );
+            let h = if full.is_null() {
+                OpenProcess(
+                    PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+                    FALSE,
+                    pid,
+                )
+            } else {
+                full
+            };
+            if h.is_null() {
+                LAST_LIMIT_STATUS.store(STATUS_DENIED, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
+            set_priority_and_affinity(h, limits);
+
+            let mut in_job = false;
+            if !full.is_null() {
+                if let Some(lock) = job() {
+                    if let Ok(mut state) = lock.lock() {
+                        configure_job(&mut state, limits);
+                        let jh = state.handle as HANDLE;
+                        let mut already = FALSE;
+                        let _ = IsProcessInJob(h, jh, &mut already);
+                        in_job = already != FALSE || AssignProcessToJobObject(jh, h) != 0;
+                    }
+                }
+            }
+            CloseHandle(h);
+            let status = if in_job { STATUS_FULL } else { STATUS_PARTIAL };
+            LAST_LIMIT_STATUS.store(status, std::sync::atomic::Ordering::Relaxed);
+            true
+        }
+    }
+
+    /// Re-applies changed limits to the job so running processes pick them up.
+    pub fn refresh_job(limits: RobloxLimits) {
+        if let Some(lock) = job() {
+            if let Ok(mut state) = lock.lock() {
+                unsafe { configure_job(&mut state, limits) };
+            }
+        }
+    }
+
+    /// Fallback for when Windows refused the job's RAM limit or the process
+    /// couldn't join the job: trims the working set once it goes over the
+    /// limit. Pages move to the standby list, so nothing is lost.
+    pub fn trim_if_over(pid: u32, ram_mb: u32) {
+        if job()
+            .and_then(|j| j.lock().ok().map(|s| s.ram_limit_ok))
+            .unwrap_or(false)
+            && LAST_LIMIT_STATUS.load(std::sync::atomic::Ordering::Relaxed) == STATUS_FULL
+        {
+            return;
+        }
+        unsafe {
+            let h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if h.is_null() {
+                return;
+            }
+            let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            if K32GetProcessMemoryInfo(h, &mut pmc, pmc.cb) != 0
+                && pmc.WorkingSetSize > (ram_mb as usize) << 20
+            {
+                let _ = K32EmptyWorkingSet(h);
+            }
+            CloseHandle(h);
+        }
+    }
 }
 
+#[cfg(windows)]
+pub use win::{limit_roblox_process, refresh_job, trim_if_over};
+
 #[cfg(not(windows))]
-pub fn tune_roblox_process(_pid: u32, _low_cpu: bool, _share_pct: Option<u8>) -> bool {
+pub fn limit_roblox_process(_pid: u32, _limits: RobloxLimits) -> bool {
     false
 }
+#[cfg(not(windows))]
+pub fn refresh_job(_limits: RobloxLimits) {}
+#[cfg(not(windows))]
+pub fn trim_if_over(_pid: u32, _ram_mb: u32) {}
 
 #[cfg(test)]
 mod tests {

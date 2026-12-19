@@ -164,6 +164,13 @@ pub fn load_settings() -> Settings {
         notifications_silent: v["notifications_silent"].as_bool().unwrap_or(false),
         auto_check_updates: v["auto_check_updates"].as_bool().unwrap_or(true),
         roblox_low_cpu: v["roblox_low_cpu"].as_bool().unwrap_or(def.roblox_low_cpu),
+        roblox_ram_limit_mb: match v.get("roblox_ram_limit_mb") {
+            None => def.roblox_ram_limit_mb,
+            Some(x) => x
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map(|n| n.clamp(512, 16384)),
+        },
         roblox_cpu_share: match v.get("roblox_cpu_share") {
             None => def.roblox_cpu_share,
             Some(x) => x
@@ -218,6 +225,7 @@ pub fn save_settings(s: &Settings) {
         "auto_check_updates": s.auto_check_updates,
         "roblox_low_cpu": s.roblox_low_cpu,
         "roblox_cpu_share": s.roblox_cpu_share,
+        "roblox_ram_limit_mb": s.roblox_ram_limit_mb,
     });
     if let Ok(text) = serde_json::to_string_pretty(&v) {
         let _ = fs::write(data_dir().join("settings.json"), text);

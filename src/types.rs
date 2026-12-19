@@ -59,6 +59,8 @@ pub struct Settings {
     /// Share of CPU cores Roblox may run on in low-CPU mode, in percent
     /// (None = all cores).
     pub roblox_cpu_share: Option<u8>,
+    /// Max RAM (working set) for Roblox in low-CPU mode, in MB.
+    pub roblox_ram_limit_mb: Option<u32>,
 }
 
 impl Default for Settings {
@@ -94,6 +96,7 @@ impl Default for Settings {
             auto_check_updates: true,
             roblox_low_cpu: true,
             roblox_cpu_share: Some(30),
+            roblox_ram_limit_mb: Some(1024),
         }
     }
 }

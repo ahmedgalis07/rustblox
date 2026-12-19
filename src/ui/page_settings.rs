@@ -290,16 +290,56 @@ impl RustBlox {
                             });
                     });
                 });
+                let prev_ram = self.settings.roblox_ram_limit_mb;
+                let ram_label = |mb: Option<u32>| match mb {
+                    None => "No limit".to_string(),
+                    Some(mb) if mb % 1024 == 0 => format!("{} GB", mb / 1024),
+                    Some(mb) => format!("{mb} MB"),
+                };
+                ui.add_enabled_ui(self.settings.roblox_low_cpu, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Max RAM Roblox can use:");
+                        egui::ComboBox::from_id_salt("roblox_ram_limit")
+                            .selected_text(ram_label(self.settings.roblox_ram_limit_mb))
+                            .show_ui(ui, |ui| {
+                                for opt in [None, Some(3072u32), Some(2048), Some(1536), Some(1024)] {
+                                    ui.selectable_value(
+                                        &mut self.settings.roblox_ram_limit_mb,
+                                        opt,
+                                        ram_label(opt),
+                                    );
+                                }
+                            });
+                    });
+                });
                 if self.settings.roblox_low_cpu != prev_low_cpu
                     || self.settings.roblox_cpu_share != prev_share
+                    || self.settings.roblox_ram_limit_mb != prev_ram
                 {
                     save_settings(&self.settings);
                 }
                 small_text(
                     ui,
-                    "Keeps Roblox off some of your CPU cores and at lower priority, so it uses less CPU and the rest of your PC stays responsive. Applies to a running game within a few seconds. Uses normal Windows priority and affinity, nothing is injected into Roblox."
+                    "Hard-caps Roblox's total CPU use and keeps it on fewer cores at lower priority. The RAM limit caps physical memory in use: above it Windows moves memory out rather than refusing it, so Roblox may slow down in very large games but won't crash. Applies to a running game within a few seconds. Uses standard Windows limits, nothing is injected into Roblox."
                         .to_string(),
                 );
+                let status = crate::roblox_perf::LAST_LIMIT_STATUS
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let status_txt = match status {
+                    crate::roblox_perf::STATUS_FULL => Some("Limits active on Roblox."),
+                    crate::roblox_perf::STATUS_PARTIAL => Some(
+                        "Only priority and cores could be set on Roblox (Windows refused the hard cap). Start Roblox from this launcher for the full limit.",
+                    ),
+                    crate::roblox_perf::STATUS_DENIED => Some(
+                        "Windows refused access to Roblox, so no limits are applied. Start Roblox from this launcher.",
+                    ),
+                    _ => None,
+                };
+                if self.settings.roblox_low_cpu {
+                    if let Some(t) = status_txt {
+                        ui.label(RichText::new(t).size(12.0).strong().color(accent_color(ui)));
+                    }
+                }
 
                 ui.add_space(12.0);
                 ui.separator();

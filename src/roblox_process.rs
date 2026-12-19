@@ -543,10 +543,11 @@ pub fn start_roblox_watcher(
         let mut last_sent_session: Option<Option<u64>> = None;
         // Player processes already given low-CPU priority/affinity, with the
         // settings they got, so a settings change re-applies on the next tick.
-        let mut tuned_pids: HashMap<u32, (bool, Option<u8>)> = HashMap::new();
+        let mut tuned_pids: HashMap<u32, crate::roblox_perf::RobloxLimits> = HashMap::new();
         let mut tune_attempts: HashMap<u32, u8> = HashMap::new();
         let mut perf_settings_at: Option<Instant> = None;
-        let mut perf_settings: (bool, Option<u8>) = (true, Some(30));
+        let mut perf_settings =
+            crate::roblox_perf::RobloxLimits::from_settings(&crate::types::Settings::default());
         while !stop.load(Ordering::Relaxed) {
             let auto_close = enabled.load(Ordering::Relaxed);
             if !auto_close {
@@ -581,18 +582,22 @@ pub fn start_roblox_watcher(
 
             if perf_settings_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
                 let s = load_settings();
-                perf_settings = (s.roblox_low_cpu, s.roblox_cpu_share);
+                perf_settings = crate::roblox_perf::RobloxLimits::from_settings(&s);
+                crate::roblox_perf::refresh_job(perf_settings);
                 perf_settings_at = Some(Instant::now());
             }
             for p in &procs {
                 if tuned_pids.get(&p.pid) != Some(&perf_settings) {
                     // Retry a few ticks if the process couldn't be opened yet, then stop.
-                    let ok = crate::roblox_perf::tune_roblox_process(p.pid, perf_settings.0, perf_settings.1);
+                    let ok = crate::roblox_perf::limit_roblox_process(p.pid, perf_settings);
                     let tries = tune_attempts.entry(p.pid).or_insert(0);
                     *tries = tries.saturating_add(1);
                     if ok || *tries >= 10 {
                         tuned_pids.insert(p.pid, perf_settings);
                     }
+                }
+                if let Some(mb) = perf_settings.ram_mb {
+                    crate::roblox_perf::trim_if_over(p.pid, mb);
                 }
             }
 
@@ -715,10 +720,16 @@ pub fn launch_from_uri(uri: &str, preclean_tray: bool) -> Result<(), String> {
     let _ = crate::roblox_perf::apply_framerate_cap_from_settings(&settings);
     let player = find_player()
         .ok_or("Roblox is not installed. Install it once from roblox.com first.")?;
-    Command::new(player)
+    let child = Command::new(player)
         .arg(uri)
         .spawn()
         .map_err(|e| e.to_string())?;
+    // Put Roblox in the limit job right away so any process it relaunches
+    // inherits the CPU/RAM caps too.
+    let _ = crate::roblox_perf::limit_roblox_process(
+        child.id(),
+        crate::roblox_perf::RobloxLimits::from_settings(&settings),
+    );
     Ok(())
 }
 
