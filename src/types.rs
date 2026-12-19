@@ -51,6 +51,7 @@ pub struct Settings {
     pub start_with_windows: bool,
     pub start_minimized_to_tray: bool,
     pub auto_close_roblox: bool,
+    pub exit_when_game_ends: bool,
     pub notifications_silent: bool,
     pub auto_check_updates: bool,
 }
@@ -84,6 +85,7 @@ impl Default for Settings {
             start_with_windows: false,
             start_minimized_to_tray: true,
             auto_close_roblox: true,
+            exit_when_game_ends: false,
             notifications_silent: false,
             auto_check_updates: true,
         }

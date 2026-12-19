@@ -410,6 +410,26 @@ impl RustBlox {
                 );
 
                 ui.add_space(10.0);
+                if ui
+                    .checkbox(
+                        &mut self.settings.exit_when_game_ends,
+                        "Exit rustblox when the game ends",
+                    )
+                    .changed()
+                {
+                    save_settings(&self.settings);
+                    self.status = if self.settings.exit_when_game_ends {
+                        "rustblox will close itself after your game ends.".to_string()
+                    } else {
+                        "rustblox will stay open after your game ends.".to_string()
+                    };
+                }
+                small_text(
+                    ui,
+                    "Fully quits rustblox (not just to the tray) once you leave or close a game.".to_string(),
+                );
+
+                ui.add_space(10.0);
                 if let Some(path) = &self.player_path.clone() {
                     let ver = path
                         .parent()
