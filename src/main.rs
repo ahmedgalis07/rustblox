@@ -7,6 +7,7 @@ mod avatar_3d;
 mod discord_rpc;
 mod fastflags;
 mod graphics;
+mod image_cache;
 mod roblox_perf;
 mod roblox_process;
 mod telemetry;
@@ -39,11 +40,16 @@ fn main() -> eframe::Result<()> {
         return res;
     }
     updater::cleanup_old_binary();
-    // Started by a roblox-player: link from the website? Launch the game and exit.
+    // Started by a roblox-player: link from the website? Launch the game, then stay in the
+    // background (no window) until it ends so the Roblox app is closed the moment the
+    // player leaves. Exits as soon as the game is over.
     if let Some(uri) = args.get(1) {
         if uri.starts_with("roblox-player:") {
-            if let Err(e) = launch_from_uri(uri, false) {
-                log(&format!("Launch failed: {e}"));
+            let auto_close = auth::load_settings().auto_close_roblox;
+            match launch_from_uri(uri, auto_close) {
+                Ok(game) if auto_close => roblox_process::wait_for_game_end(game),
+                Ok(_) => {}
+                Err(e) => log(&format!("Launch failed: {e}")),
             }
             return Ok(());
         }
@@ -57,7 +63,8 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1200.0, 780.0])
-        .with_min_inner_size([760.0, 520.0]);
+        .with_min_inner_size([760.0, 520.0])
+        .with_title("BloxLite");
     if start_in_tray {
         viewport = viewport.with_visible(false);
     }
@@ -70,6 +77,7 @@ fn main() -> eframe::Result<()> {
     };
     let res = graphics::run_native_with_fallback("rustblox", options, &args, move |cc| {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        image_cache::install(&cc.egui_ctx, &auth::data_dir());
         Ok(Box::new(RustBlox::new(cc, start_in_tray)))
     });
     if let Err(ref e) = res {
@@ -83,7 +91,7 @@ mod tests {
     use std::path::PathBuf;
     use crate::roblox_process::{
         extract_active_place_id_from_log, extract_player_exe_from_command,
-        inspect_player_log_text, parse_crash_handler_attachment, LogSessionState,
+        game_ended_in_log_chunk, inspect_player_log_text, parse_crash_handler_attachment, LogSessionState,
     };
 
     #[test]
@@ -134,6 +142,36 @@ mod tests {
             inspect_player_log_text(app_only, app_only.len() as u64),
             (LogSessionState::AppOnly, false)
         );
+    }
+
+    #[test]
+    fn detects_game_end_from_new_log_text() {
+        let mut seen_play = false;
+        // The app screen shown before the game starts is not the end of a game.
+        assert!(!game_ended_in_log_chunk(
+            "[FLog::SingleSurfaceApp] setStage: (stage:LuaApp)\n[FLog::SessionTransitionFSM] Entered app session.",
+            &mut seen_play
+        ));
+        assert!(!game_ended_in_log_chunk(
+            "[FLog::SingleSurfaceApp] launchUGCGame: (stage:Native).\n[FLog::SessionTransitionFSM] Entered play session.",
+            &mut seen_play
+        ));
+        assert!(seen_play);
+        assert!(!game_ended_in_log_chunk(
+            "[FLog::SessionTransitionFSM] Teleported.\n[FLog::SessionTransitionFSM] Entered play session.",
+            &mut seen_play
+        ));
+        assert!(!game_ended_in_log_chunk("[FLog::Output] some game output", &mut seen_play));
+        assert!(game_ended_in_log_chunk(
+            "[FLog::SingleSurfaceApp] returnToLuaApp: (stage:UGCGame).",
+            &mut seen_play
+        ));
+
+        let mut seen_play = true;
+        assert!(game_ended_in_log_chunk(
+            "[FLog::SessionTransitionFSM] Entered app session.",
+            &mut seen_play
+        ));
     }
 
     #[test]

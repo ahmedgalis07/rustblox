@@ -157,7 +157,13 @@ impl TelemetryState {
         self.snapshot.frame_ms = 1000.0 / self.snapshot.fps.max(1.0);
 
         let anim_dt = raw_dt.clamp(0.001, 0.05);
-        let smooth_k = (anim_dt * 9.0).clamp(0.05, 0.45);
+        // On slow idle refreshes, jump straight to the new reading instead of
+        // easing toward it over several (now seconds-apart) frames.
+        let smooth_k = if raw_dt >= 0.25 {
+            1.0
+        } else {
+            (anim_dt * 9.0).clamp(0.05, 0.45)
+        };
         self.anim_fps += (self.snapshot.fps - self.anim_fps) * smooth_k;
         self.anim_ram += (self.snapshot.ram_pct - self.anim_ram) * smooth_k;
         self.anim_cpu += (self.snapshot.cpu_pct - self.anim_cpu) * smooth_k;
@@ -839,18 +845,22 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
         )
     };
 
-    // Pace smooth animation cleanly and honor low CPU limiter targets.
-    if minimized {
-        ctx.request_repaint_after(Duration::from_millis(500));
+    // The launcher is idle most of the time, so never redraw every frame just
+    // for the stats dock. Refresh it about once a second, faster only while
+    // the detailed performance panel is open, and honor CPU limiter targets.
+    let stats_interval = if minimized {
+        Duration::from_secs(2)
+    } else if !perf_open {
+        Duration::from_secs(1)
     } else if settings.cpu_limit_pct.is_some_and(|pct| pct <= 35) {
-        ctx.request_repaint_after(Duration::from_millis(45));
-    } else if settings.cpu_limit_pct.is_some_and(|pct| pct <= 65) {
-        ctx.request_repaint_after(Duration::from_millis(24));
-    } else if raw_dt < 0.002 {
-        ctx.request_repaint_after(Duration::from_millis(8));
+        Duration::from_millis(250)
     } else {
-        ctx.request_repaint();
-    }
+        Duration::from_millis(100)
+    };
+    ctx.request_repaint_after(stats_interval);
+    // Frames now only happen on input or on the timer above, so a "frames per
+    // second" number while nothing moves would be meaningless.
+    let idle = raw_dt >= 0.5;
 
     let avail_h = ui.available_height();
     if avail_h < 108.0 {
@@ -922,7 +932,9 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
         );
         painter.circle_filled(dot_center, 2.0, fps_col);
 
-        let fps_val_str = if show_gb {
+        let fps_val_str = if idle {
+            "idle".to_string()
+        } else if show_gb {
             format!("{:.0}ms", snap.frame_ms)
         } else {
             format!("{}", anim_fps.round().clamp(0.0, 999.0) as u32)
@@ -1135,7 +1147,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
                     ui.set_width(ui.available_width());
                     ui.label(
                         RichText::new(format!(
-                            "RustBlox: {:.0} MB RAM  •  {:.1}% CPU  •  {:.0} FPS",
+                            "BloxLite: {:.0} MB RAM  •  {:.1}% CPU  •  {:.0} FPS",
                             snap.proc_ram_mb, snap.proc_cpu_pct, snap.fps
                         ))
                         .size(11.5)
@@ -1158,7 +1170,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
 
             // RAM Allocation Cap controls
             ui.horizontal(|ui| {
-                ui.label(RichText::new("RAM Allocation (RustBlox)").size(12.5).strong().color(p.text));
+                ui.label(RichText::new("RAM Allocation (BloxLite)").size(12.5).strong().color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lbl = settings
                         .ram_limit_mb
@@ -1218,7 +1230,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
 
             // CPU Limiter controls
             ui.horizontal(|ui| {
-                ui.label(RichText::new("CPU Limiter (RustBlox)").size(12.5).strong().color(p.text));
+                ui.label(RichText::new("CPU Limiter (BloxLite)").size(12.5).strong().color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lbl = settings
                         .cpu_limit_pct
@@ -1264,7 +1276,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
                 actions.settings_changed = true;
             }
             ui.label(
-                RichText::new("Caps RustBlox app CPU only (Roblox games run uncapped).")
+                RichText::new("Caps BloxLite app CPU only (Roblox games run uncapped).")
                     .size(10.5)
                     .color(p.muted),
             );
@@ -1325,7 +1337,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
                     });
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("RustBlox").size(11.0).color(p.muted));
+                    ui.label(RichText::new("BloxLite").size(11.0).color(p.muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!(

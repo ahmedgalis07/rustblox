@@ -554,7 +554,7 @@ impl RustBlox {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
-                                        "RustBlox v{}",
+                                        "BloxLite v{}",
                                         env!("CARGO_PKG_VERSION")
                                     ))
                                     .size(13.5)

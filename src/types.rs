@@ -51,6 +51,7 @@ pub struct Settings {
     pub start_with_windows: bool,
     pub start_minimized_to_tray: bool,
     pub auto_close_roblox: bool,
+    pub exit_when_game_ends: bool,
     pub notifications_silent: bool,
     pub auto_check_updates: bool,
     /// Keep RobloxPlayerBeta light on the CPU: below-normal process priority
@@ -68,7 +69,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            dark: false,
+            dark: true,
             bg_mode: BgMode::ThemeDefault,
             bg_color: [22, 30, 46],
             bg_wallpaper: String::new(),
@@ -85,7 +86,7 @@ impl Default for Settings {
             glass_edition: false,
             glass_opacity: 0.56,
             glass_highlight: 0.72,
-            corner_roundness: 14,
+            corner_roundness: 10,
             discord_rpc_enabled: true,
             discord_rpc_show_idle: true,
             discord_rpc_app_id: String::new(),
@@ -94,6 +95,7 @@ impl Default for Settings {
             start_with_windows: false,
             start_minimized_to_tray: true,
             auto_close_roblox: true,
+            exit_when_game_ends: false,
             notifications_silent: false,
             auto_check_updates: true,
             roblox_low_cpu: true,
@@ -244,6 +246,17 @@ pub struct User {
     pub location: String,
     pub place_id: Option<u64>,
     pub verified: bool,
+}
+
+/// A Roblox community (group) the signed-in user belongs to.
+#[derive(Clone, Debug, Default)]
+pub struct Community {
+    pub id: u64,
+    pub name: String,
+    pub members: u64,
+    pub role: String,
+    pub verified: bool,
+    pub icon: String,
 }
 
 #[derive(Clone, Debug)]
@@ -543,7 +556,11 @@ pub enum NavIcon {
     Home,
     Charts,
     Profile,
+    Friends,
+    Messages,
     Avatar,
+    Inventory,
+    Communities,
     Notifications,
     Settings,
 }
@@ -558,6 +575,9 @@ pub enum Page {
     AddFriend,
     Profile,
     Avatar,
+    Inventory,
+    Communities,
+    Messages,
     Notifications,
     Settings,
     Login,
@@ -618,7 +638,7 @@ impl NotificationSource {
     pub fn label(self) -> &'static str {
         match self {
             NotificationSource::RobloxApi => "Roblox API",
-            NotificationSource::RustBlox => "RustBlox",
+            NotificationSource::RustBlox => "BloxLite",
             NotificationSource::Process => "Process",
         }
     }
@@ -691,6 +711,9 @@ pub enum Action {
     RefreshServers(u64, u64),
     LoadMoreServers(u64, u64),
     SelectAvatarTab(AvatarTab),
+    SelectInventoryTab(AvatarTab),
+    LoadInventory(AvatarTab, bool),
+    LoadCommunities,
     RefreshAvatar,
     RefreshAvatarTab(AvatarTab),
     LoadMoreAvatarTab(AvatarTab),
@@ -754,6 +777,8 @@ pub enum Msg {
     AvatarLoaded(Result<(AvatarState, Vec<PaletteColor>), String>),
     AvatarInventory(AvatarTab, bool, Result<(Vec<AvatarAsset>, Option<String>), String>),
     AvatarOutfits(u32, Result<(Vec<OutfitItem>, bool), String>),
+    InventoryLoaded(AvatarTab, bool, Result<(Vec<AvatarAsset>, Option<String>), String>),
+    CommunitiesLoaded(Result<Vec<Community>, String>),
     OutfitActionDone(Result<String, String>),
     AvatarApplied(u64, Result<(AvatarState, String, String, String), String>),
     Avatar3DLoaded(u64, Result<(avatar_3d::Avatar3DModel, Vec<(String, Vec<u8>)>), String>),

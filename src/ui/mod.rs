@@ -10,3 +10,4 @@ pub mod page_profile;
 pub mod page_avatar;
 pub mod page_login;
 pub mod page_settings;
+pub mod page_hub;

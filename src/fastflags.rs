@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use crate::auth::{data_dir, load_settings};
+use crate::auth::data_dir;
 use crate::roblox_process::find_player;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -409,19 +409,13 @@ pub fn sync_client_fastflags(
         .ok_or_else(|| "Could not determine Roblox version directory".to_string())?;
     // Low-CPU mode with a RAM limit also uses Roblox's lowest texture quality
     // (allowlisted flags), which is what actually cuts Roblox's memory use.
-    let settings = load_settings();
+    let settings = crate::auth::load_settings();
     if settings.roblox_low_cpu && settings.roblox_ram_limit_mb.is_some() && !cfg.low_quality_textures {
         let mut cfg = cfg.clone();
         cfg.low_quality_textures = true;
         return sync_to_version_dir(version_dir, &cfg, target_fps, removed_keys);
     }
     sync_to_version_dir(version_dir, cfg, target_fps, removed_keys)
-}
-
-pub fn sync_saved_fastflags_before_launch() -> Result<(), String> {
-    let cfg = load_fastflags();
-    let settings = load_settings();
-    sync_client_fastflags(&cfg, settings.target_fps, &[])
 }
 
 #[cfg(test)]

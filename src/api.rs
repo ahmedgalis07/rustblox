@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32};
 use serde_json::Value;
 
 use crate::types::{
+    Community,
     AvatarAsset, AvatarScales, AvatarState, AvatarTab, BodyColors, FriendProfile, Game, GameExtra,
     GamePassItem, Msg, OmniHome, OutfitItem, PaletteColor, PlayerBadge, Profile,
     ResolvedGameLink, SavedSyncData, ServerItem, Sort, User, UserSearchPage,
@@ -89,6 +90,28 @@ pub fn parse_ureq_err(err: ureq::Error) -> String {
     }
 }
 
+/// Last CSRF token Roblox gave us, with the cookie it belongs to. Reusing it saves
+/// the extra "403, here is your token" round trip on every POST (including launches).
+fn csrf_cache() -> &'static Mutex<Option<(String, String)>> {
+    static CACHE: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn cached_csrf(cookie: Option<&str>) -> Option<String> {
+    let key = cookie.unwrap_or("");
+    let guard = csrf_cache().lock().ok()?;
+    guard
+        .as_ref()
+        .filter(|(c, _)| c == key)
+        .map(|(_, token)| token.clone())
+}
+
+fn store_csrf(cookie: Option<&str>, token: &str) {
+    if let Ok(mut guard) = csrf_cache().lock() {
+        *guard = Some((cookie.unwrap_or("").to_string(), token.to_string()));
+    }
+}
+
 pub fn send_csrf(
     method: &str,
     url: &str,
@@ -96,18 +119,41 @@ pub fn send_csrf(
     cookie: Option<&str>,
     referer: Option<&str>,
 ) -> Result<ureq::Response, String> {
-    match build_json_req(method, url, cookie, referer, None).send_json(body.clone()) {
+    let cached = cached_csrf(cookie);
+    match build_json_req(method, url, cookie, referer, cached.as_deref()).send_json(body.clone()) {
         Ok(resp) => Ok(resp),
         Err(ureq::Error::Status(403, resp)) => {
-            if let Some(token) = resp.header("x-csrf-token").map(str::to_string) {
-                build_json_req(method, url, cookie, referer, Some(&token))
-                    .send_json(body)
-                    .map_err(parse_ureq_err)
-            } else {
-                Err("403 Forbidden (missing CSRF token)".to_string())
+            match resp.header("x-csrf-token").map(str::to_string) {
+                Some(token) if cached.as_deref() != Some(token.as_str()) => {
+                    store_csrf(cookie, &token);
+                    build_json_req(method, url, cookie, referer, Some(&token))
+                        .send_json(body)
+                        .map_err(parse_ureq_err)
+                }
+                Some(_) => Err(parse_ureq_err(ureq::Error::Status(403, resp))),
+                None => Err("403 Forbidden (missing CSRF token)".to_string()),
             }
         }
         Err(e) => Err(parse_ureq_err(e)),
+    }
+}
+
+/// Gets a CSRF token and opens the connection to Roblox's auth server ahead of
+/// time, so pressing Play skips those round trips. Does nothing if a token for
+/// this account is already cached.
+pub fn prewarm_launch(cookie: &str) {
+    if cached_csrf(Some(cookie)).is_some() {
+        return;
+    }
+    let url = "https://auth.roblox.com/v1/authentication-ticket";
+    // Without a token Roblox answers 403 and hands one back; no ticket is made.
+    if let Err(ureq::Error::Status(403, resp)) =
+        build_json_req("POST", url, Some(cookie), Some("https://www.roblox.com/"), None)
+            .send_json(serde_json::json!({}))
+    {
+        if let Some(token) = resp.header("x-csrf-token") {
+            store_csrf(Some(cookie), token);
+        }
     }
 }
 
@@ -1244,33 +1290,89 @@ pub fn favorite_game_api(universe_id: u64, is_fav: bool, cookie: &str) -> Result
     Ok(())
 }
 
+/// Card thumbnail size. Cards are at most ~300 px wide, so 480x270 stays sharp at 150 %
+/// scaling while being well under half the pixels of 768x432.
+const WIDE_THUMB_SIZE: &str = "480x270";
+const ICON_THUMB_SIZE: &str = "256x256";
+
+#[derive(Clone, Copy)]
+enum ThumbKind {
+    Wide,
+    Icon,
+}
+
+/// One thumbnails API call. Returns finished URLs and the ids Roblox is still rendering.
+fn thumb_batch(kind: ThumbKind, ids: &[u64], format: &str) -> Result<(HashMap<u64, String>, Vec<u64>), String> {
+    let list = join(ids);
+    let url = match kind {
+        ThumbKind::Wide => format!(
+            "https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={list}&countPerUniverse=1&defaults=true&size={WIDE_THUMB_SIZE}&format={format}&isCircular=false"
+        ),
+        ThumbKind::Icon => format!(
+            "https://thumbnails.roblox.com/v1/games/icons?universeIds={list}&returnPolicy=PlaceHolder&size={ICON_THUMB_SIZE}&format={format}&isCircular=false"
+        ),
+    };
+    let v = get_json(&url)?;
+    let data = v["data"].as_array().ok_or("thumbnail response had no data")?;
+    let mut found = HashMap::new();
+    let mut pending = Vec::new();
+    for d in data {
+        let (id, item) = match kind {
+            ThumbKind::Wide => (d["universeId"].as_u64(), &d["thumbnails"][0]),
+            ThumbKind::Icon => (d["targetId"].as_u64(), d),
+        };
+        let Some(id) = id else { continue };
+        match item["imageUrl"].as_str().filter(|u| !u.is_empty()) {
+            Some(u) if item["state"].as_str() != Some("Pending") => {
+                found.insert(id, u.to_string());
+            }
+            _ if item["state"].as_str() == Some("Pending") => pending.push(id),
+            _ => {}
+        }
+    }
+    Ok((found, pending))
+}
+
+/// WebP is a fraction of the size of PNG for the same picture. Fall back to PNG if the
+/// endpoint ever refuses WebP, and give images Roblox is still rendering one retry.
+fn thumb_urls(kind: ThumbKind, ids: &[u64]) -> HashMap<u64, String> {
+    let fetch = |ids: &[u64]| {
+        thumb_batch(kind, ids, "Webp").or_else(|_| thumb_batch(kind, ids, "Png"))
+    };
+    let Ok((mut found, pending)) = fetch(ids) else {
+        return HashMap::new();
+    };
+    if !pending.is_empty() {
+        thread::sleep(Duration::from_millis(1200));
+        if let Ok((more, _)) = fetch(&pending) {
+            found.extend(more);
+        }
+    }
+    found
+}
+
 pub fn fetch_thumbs(ids: Vec<u64>) -> Msg {
     let mut wide = HashMap::new();
     let mut icon = HashMap::new();
-    for chunk in ids.chunks(50) {
-        let list = join(chunk);
-        if let Ok(v) = get_json(&format!(
-            "https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={list}&countPerUniverse=1&defaults=true&size=768x432&format=Png&isCircular=false"
-        )) {
-            for d in v["data"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(url)) = (
-                    d["universeId"].as_u64(),
-                    d["thumbnails"][0]["imageUrl"].as_str(),
-                ) {
-                    wide.insert(id, url.to_string());
-                }
+    // Every batch (wide + icon, per 50 games) runs at the same time instead of one by one.
+    thread::scope(|s| {
+        let jobs: Vec<_> = ids
+            .chunks(50)
+            .flat_map(|chunk| {
+                [
+                    (ThumbKind::Wide, s.spawn(move || thumb_urls(ThumbKind::Wide, chunk))),
+                    (ThumbKind::Icon, s.spawn(move || thumb_urls(ThumbKind::Icon, chunk))),
+                ]
+            })
+            .collect();
+        for (kind, job) in jobs {
+            let urls = job.join().unwrap_or_default();
+            match kind {
+                ThumbKind::Wide => wide.extend(urls),
+                ThumbKind::Icon => icon.extend(urls),
             }
         }
-        if let Ok(v) = get_json(&format!(
-            "https://thumbnails.roblox.com/v1/games/icons?universeIds={list}&returnPolicy=PlaceHolder&size=256x256&format=Png&isCircular=false"
-        )) {
-            for d in v["data"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(url)) = (d["targetId"].as_u64(), d["imageUrl"].as_str()) {
-                    icon.insert(id, url.to_string());
-                }
-            }
-        }
-    }
+    });
     Msg::Thumbs { wide, icon }
 }
 
@@ -2019,6 +2121,51 @@ pub fn asset_type_id_from_name(name: &str) -> u64 {
         "EyeMakeup" => 90,
         _ => 0,
     }
+}
+
+/// Communities (groups) a user is in, with their role and a square icon.
+pub fn fetch_user_communities(user_id: u64, cookie: Option<&str>) -> Result<Vec<Community>, String> {
+    let v = auth_get_json(
+        &format!("https://groups.roblox.com/v1/users/{user_id}/groups/roles?includeLocked=false"),
+        cookie,
+    )?;
+    let mut list: Vec<Community> = v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let g = &row["group"];
+            Some(Community {
+                id: g["id"].as_u64()?,
+                name: str_of(&g["name"]),
+                members: g["memberCount"].as_u64().unwrap_or(0),
+                role: str_of(&row["role"]["name"]),
+                verified: g["hasVerifiedBadge"].as_bool().unwrap_or(false),
+                icon: String::new(),
+            })
+        })
+        .collect();
+    let ids: Vec<u64> = list.iter().map(|c| c.id).collect();
+    let mut icons = HashMap::new();
+    for chunk in ids.chunks(50) {
+        if let Ok(v) = get_json(&format!(
+            "https://thumbnails.roblox.com/v1/groups/icons?groupIds={}&size=150x150&format=Png&isCircular=false",
+            join(chunk)
+        )) {
+            for d in v["data"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(url)) = (d["targetId"].as_u64(), d["imageUrl"].as_str()) {
+                    if !url.is_empty() {
+                        icons.insert(id, url.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for c in &mut list {
+        c.icon = icons.remove(&c.id).unwrap_or_default();
+    }
+    list.sort_by(|a, b| b.members.cmp(&a.members));
+    Ok(list)
 }
 
 pub fn fetch_asset_thumbs(ids: &[u64]) -> HashMap<u64, String> {
