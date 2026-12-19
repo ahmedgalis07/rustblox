@@ -53,6 +53,11 @@ pub struct Settings {
     pub auto_close_roblox: bool,
     pub notifications_silent: bool,
     pub auto_check_updates: bool,
+    /// Keep RobloxPlayerBeta light on the CPU: frame-rate cap (60 unless the
+    /// user picked one) and below-normal process priority.
+    pub roblox_low_cpu: bool,
+    /// Pin RobloxPlayerBeta to this many CPU cores (None = all cores).
+    pub roblox_cpu_cores: Option<u8>,
 }
 
 impl Default for Settings {
@@ -86,6 +91,8 @@ impl Default for Settings {
             auto_close_roblox: true,
             notifications_silent: false,
             auto_check_updates: true,
+            roblox_low_cpu: true,
+            roblox_cpu_cores: None,
         }
     }
 }

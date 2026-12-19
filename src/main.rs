@@ -7,6 +7,7 @@ mod avatar_3d;
 mod discord_rpc;
 mod fastflags;
 mod graphics;
+mod roblox_perf;
 mod roblox_process;
 mod telemetry;
 mod theme;

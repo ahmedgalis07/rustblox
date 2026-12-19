@@ -227,7 +227,12 @@ impl RustBlox {
                 ui.label(RichText::new("Roblox Client & Performance").size(17.0).strong());
                 ui.add_space(8.0);
                 let prev_fps = self.settings.target_fps;
-                let fps_label = |fps: Option<u32>| match fps {
+                let low_cpu_on = self.settings.roblox_low_cpu;
+                let fps_label = move |fps: Option<u32>| match fps {
+                    None if low_cpu_on => format!(
+                        "Default ({} FPS, low-CPU)",
+                        crate::roblox_perf::LOW_CPU_DEFAULT_FPS
+                    ),
                     None => "Default".to_string(),
                     Some(999) => "999 FPS (Unlimited)".to_string(),
                     Some(n) => format!("{n} FPS"),
@@ -245,7 +250,8 @@ impl RustBlox {
                 if self.settings.target_fps != prev_fps {
                     save_settings(&self.settings);
                     self.player_path = find_player();
-                    self.status = match apply_fps_setting(self.settings.target_fps) {
+                    let _ = apply_fps_setting(self.settings.target_fps);
+                    self.status = match crate::roblox_perf::apply_framerate_cap_from_settings(&self.settings) {
                         Ok(()) => format!("Target FPS set to {}", fps_label(self.settings.target_fps)),
                         Err(e) => format!("Saved preference, but {e}"),
                     };
@@ -253,8 +259,53 @@ impl RustBlox {
                 ui.add_space(4.0);
                 small_text(
                     ui,
-                    "Writes DFIntTaskSchedulerTargetFps to ClientSettings\\ClientAppSettings.json (applied on launch)."
+                    "Sets Roblox's own Maximum Frame Rate before each launch. A lower cap is the biggest CPU saver."
                         .to_string(),
+                );
+
+                ui.add_space(10.0);
+                let prev_low_cpu = self.settings.roblox_low_cpu;
+                ui.checkbox(
+                    &mut self.settings.roblox_low_cpu,
+                    "Low-CPU mode for Roblox (60 FPS cap unless you pick one, lower process priority)",
+                );
+                if self.settings.roblox_low_cpu != prev_low_cpu {
+                    save_settings(&self.settings);
+                    let _ = crate::roblox_perf::apply_framerate_cap_from_settings(&self.settings);
+                }
+                let cores_total = std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(8);
+                let cores_label = |c: Option<u8>| match c {
+                    None => "All cores".to_string(),
+                    Some(n) => format!("{n} cores"),
+                };
+                let prev_cores = self.settings.roblox_cpu_cores;
+                ui.horizontal(|ui| {
+                    ui.label("Roblox CPU cores:");
+                    egui::ComboBox::from_id_salt("roblox_cpu_cores")
+                        .selected_text(cores_label(self.settings.roblox_cpu_cores))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.settings.roblox_cpu_cores, None, cores_label(None));
+                            for n in [2u8, 4, 6, 8] {
+                                if (n as usize) < cores_total {
+                                    ui.selectable_value(
+                                        &mut self.settings.roblox_cpu_cores,
+                                        Some(n),
+                                        cores_label(Some(n)),
+                                    );
+                                }
+                            }
+                        });
+                });
+                if self.settings.roblox_cpu_cores != prev_cores {
+                    save_settings(&self.settings);
+                }
+                small_text(
+                    ui,
+                    format!(
+                        "Limits how many of your {cores_total} cores Roblox can use, so the rest of your PC stays responsive. Applies to running Roblox within a few seconds. Uses normal Windows priority/affinity, nothing is injected into Roblox."
+                    ),
                 );
 
                 ui.add_space(12.0);
