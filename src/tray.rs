@@ -75,7 +75,7 @@ impl Default for TrayState {
             enabled: true,
             window_visible: true,
             status_line: "Idle".to_string(),
-            tooltip: "RustBlox".to_string(),
+            tooltip: "BloxLite".to_string(),
             discord_rpc_enabled: true,
         }
     }
@@ -187,7 +187,7 @@ impl Drop for TrayController {
 pub fn clamp_tray_tooltip(raw: &str) -> String {
     let trimmed = raw.trim();
     let src = if trimmed.is_empty() {
-        "RustBlox"
+        "BloxLite"
     } else {
         trimmed
     };
@@ -275,7 +275,7 @@ pub fn set_windows_startup(enabled: bool, start_minimized: bool) -> Result<(), S
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if enabled {
         let exe = env::current_exe()
-            .map_err(|e| format!("Could not determine RustBlox executable path: {e}"))?;
+            .map_err(|e| format!("Could not determine BloxLite executable path: {e}"))?;
         let (run_key, _) = hkcu
             .create_subkey_with_flags(RUN_REG_PATH, KEY_WRITE)
             .map_err(|e| format!("Could not open Windows Startup registry key: {e}"))?;
@@ -612,10 +612,10 @@ unsafe fn show_context_menu(hwnd: HWND) {
         }
 
         if state.window_visible {
-            AppendMenuW(menu, MF_STRING, CMD_SHOW_WINDOW, wide_nul("Focus RustBlox").as_ptr());
+            AppendMenuW(menu, MF_STRING, CMD_SHOW_WINDOW, wide_nul("Focus BloxLite").as_ptr());
             AppendMenuW(menu, MF_STRING, CMD_HIDE_WINDOW, wide_nul("Minimize to Tray").as_ptr());
         } else {
-            AppendMenuW(menu, MF_STRING, CMD_SHOW_WINDOW, wide_nul("Open RustBlox").as_ptr());
+            AppendMenuW(menu, MF_STRING, CMD_SHOW_WINDOW, wide_nul("Open BloxLite").as_ptr());
         }
 
         let status_label = if state.status_line.trim().is_empty() {
@@ -645,7 +645,7 @@ unsafe fn show_context_menu(hwnd: HWND) {
             wide_nul("Check for Updates").as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(menu, MF_STRING, CMD_QUIT_APP, wide_nul("Quit RustBlox").as_ptr());
+        AppendMenuW(menu, MF_STRING, CMD_QUIT_APP, wide_nul("Quit BloxLite").as_ptr());
 
         let mut pt = POINT { x: 0, y: 0 };
         let _ = GetCursorPos(&mut pt);
@@ -787,7 +787,7 @@ mod tests {
 
     #[test]
     fn clamps_tray_tooltip_length_cleanly() {
-        assert_eq!(clamp_tray_tooltip("  "), "RustBlox");
+        assert_eq!(clamp_tray_tooltip("  "), "BloxLite");
         let long = "a".repeat(200);
         let clamped = clamp_tray_tooltip(&long);
         assert_eq!(clamped.encode_utf16().count(), 127);

@@ -62,7 +62,8 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1200.0, 780.0])
-        .with_min_inner_size([760.0, 520.0]);
+        .with_min_inner_size([760.0, 520.0])
+        .with_title("BloxLite");
     if start_in_tray {
         viewport = viewport.with_visible(false);
     }

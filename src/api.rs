@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32};
 use serde_json::Value;
 
 use crate::types::{
+    Community,
     AvatarAsset, AvatarScales, AvatarState, AvatarTab, BodyColors, FriendProfile, Game, GameExtra,
     GamePassItem, Msg, OmniHome, OutfitItem, PaletteColor, PlayerBadge, Profile,
     ResolvedGameLink, SavedSyncData, ServerItem, Sort, User, UserSearchPage,
@@ -2120,6 +2121,51 @@ pub fn asset_type_id_from_name(name: &str) -> u64 {
         "EyeMakeup" => 90,
         _ => 0,
     }
+}
+
+/// Communities (groups) a user is in, with their role and a square icon.
+pub fn fetch_user_communities(user_id: u64, cookie: Option<&str>) -> Result<Vec<Community>, String> {
+    let v = auth_get_json(
+        &format!("https://groups.roblox.com/v1/users/{user_id}/groups/roles?includeLocked=false"),
+        cookie,
+    )?;
+    let mut list: Vec<Community> = v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let g = &row["group"];
+            Some(Community {
+                id: g["id"].as_u64()?,
+                name: str_of(&g["name"]),
+                members: g["memberCount"].as_u64().unwrap_or(0),
+                role: str_of(&row["role"]["name"]),
+                verified: g["hasVerifiedBadge"].as_bool().unwrap_or(false),
+                icon: String::new(),
+            })
+        })
+        .collect();
+    let ids: Vec<u64> = list.iter().map(|c| c.id).collect();
+    let mut icons = HashMap::new();
+    for chunk in ids.chunks(50) {
+        if let Ok(v) = get_json(&format!(
+            "https://thumbnails.roblox.com/v1/groups/icons?groupIds={}&size=150x150&format=Png&isCircular=false",
+            join(chunk)
+        )) {
+            for d in v["data"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(url)) = (d["targetId"].as_u64(), d["imageUrl"].as_str()) {
+                    if !url.is_empty() {
+                        icons.insert(id, url.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for c in &mut list {
+        c.icon = icons.remove(&c.id).unwrap_or_default();
+    }
+    list.sort_by(|a, b| b.members.cmp(&a.members));
+    Ok(list)
 }
 
 pub fn fetch_asset_thumbs(ids: &[u64]) -> HashMap<u64, String> {

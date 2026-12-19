@@ -149,6 +149,13 @@ pub struct RustBlox {
     pub avatar_seq: u64,
     pub avatar_err: Option<String>,
     pub avatar_tab: AvatarTab,
+    pub inventory_tab: AvatarTab,
+    pub inventory_items: HashMap<AvatarTab, Vec<AvatarAsset>>,
+    pub inventory_cursors: HashMap<AvatarTab, Option<String>>,
+    pub inventory_loading: HashSet<AvatarTab>,
+    pub inventory_err: Option<(AvatarTab, String)>,
+    pub communities: Option<Result<Vec<Community>, String>>,
+    pub communities_loading: bool,
     pub avatar_search: String,
     pub avatar_color_target: BodyColorTarget,
     pub avatar_items: HashMap<AvatarTab, Vec<AvatarAsset>>,
@@ -231,7 +238,7 @@ impl RustBlox {
                 } else {
                     "Not signed in".to_string()
                 },
-                tooltip: "RustBlox".to_string(),
+                tooltip: "BloxLite".to_string(),
                 discord_rpc_enabled: settings.discord_rpc_enabled,
             },
             tx.clone(),
@@ -262,7 +269,7 @@ impl RustBlox {
             status: if logged_in {
                 String::new()
             } else {
-                "Sign in with Quick Login to use rustblox.".to_string()
+                "Sign in with Quick Login to use BloxLite.".to_string()
             },
             settings,
             player_path: find_player(),
@@ -368,6 +375,13 @@ impl RustBlox {
             avatar_seq: 0,
             avatar_err: None,
             avatar_tab: AvatarTab::Wearing,
+            inventory_tab: AvatarTab::Accessories,
+            inventory_items: HashMap::new(),
+            inventory_cursors: HashMap::new(),
+            inventory_loading: HashSet::new(),
+            inventory_err: None,
+            communities: None,
+            communities_loading: false,
             avatar_search: String::new(),
             avatar_color_target: BodyColorTarget::All,
             avatar_items: HashMap::new(),
@@ -442,6 +456,44 @@ impl RustBlox {
             let _ = tx.send(job());
             ctx.request_repaint();
         });
+    }
+
+    pub fn load_inventory(&mut self, tab: AvatarTab, append: bool) {
+        let (Some(cookie), Some(uid)) = (self.cookie.clone(), self.me.as_ref().map(|p| p.user.id))
+        else {
+            return;
+        };
+        if self.inventory_loading.contains(&tab) {
+            return;
+        }
+        let cursor = if append {
+            match self.inventory_cursors.get(&tab).cloned().flatten() {
+                Some(c) => Some(c),
+                None => return,
+            }
+        } else {
+            None
+        };
+        self.inventory_loading.insert(tab);
+        self.spawn(move || {
+            Msg::InventoryLoaded(
+                tab,
+                append,
+                fetch_avatar_inventory(uid, tab, &cookie, cursor.as_deref()),
+            )
+        });
+    }
+
+    pub fn load_communities(&mut self) {
+        let Some(uid) = self.me.as_ref().map(|p| p.user.id) else {
+            return;
+        };
+        if self.communities_loading {
+            return;
+        }
+        self.communities_loading = true;
+        let cookie = self.cookie.clone();
+        self.spawn(move || Msg::CommunitiesLoaded(fetch_user_communities(uid, cookie.as_deref())));
     }
 
     pub fn is_sync_active(started: &Option<Instant>) -> bool {
@@ -995,6 +1047,12 @@ impl RustBlox {
         self.avatar_search.clear();
         self.avatar_color_target = BodyColorTarget::All;
         self.avatar_items.clear();
+        self.inventory_items.clear();
+        self.inventory_cursors.clear();
+        self.inventory_loading.clear();
+        self.inventory_err = None;
+        self.communities = None;
+        self.communities_loading = false;
         self.avatar_cursors.clear();
         self.avatar_items_loading = None;
         self.avatar_items_err = None;
@@ -1890,6 +1948,32 @@ impl RustBlox {
                         }
                     }
                 }
+                Msg::InventoryLoaded(tab, append, r) => {
+                    self.inventory_loading.remove(&tab);
+                    if !logged_in {
+                        continue;
+                    }
+                    match r {
+                        Ok((mut items, next_cursor)) => {
+                            if append {
+                                self.inventory_items.entry(tab).or_default().append(&mut items);
+                            } else {
+                                self.inventory_items.insert(tab, items);
+                            }
+                            self.inventory_cursors.insert(tab, next_cursor);
+                            if self.inventory_err.as_ref().is_some_and(|(t, _)| *t == tab) {
+                                self.inventory_err = None;
+                            }
+                        }
+                        Err(e) => self.inventory_err = Some((tab, e)),
+                    }
+                }
+                Msg::CommunitiesLoaded(r) => {
+                    self.communities_loading = false;
+                    if logged_in {
+                        self.communities = Some(r);
+                    }
+                }
                 Msg::AvatarInventory(tab, append, r) => {
                     if !logged_in {
                         continue;
@@ -2349,23 +2433,23 @@ impl RustBlox {
                             self.app_update_status = Some(format!("Update available: v{ver}"));
                             self.app_update_available = Some(release.clone());
                             if manual {
-                                self.status = format!("RustBlox v{ver} is available!");
+                                self.status = format!("BloxLite v{ver} is available!");
                             }
                             if self.seen_notifications.update_uploads.insert(key) {
                                 save_seen_notifications(&self.seen_notifications);
                                 self.push_toast(
                                     NotificationSource::RustBlox,
                                     ToastKind::UpdateAvailable,
-                                    format!("RustBlox v{ver} Available"),
+                                    format!("BloxLite v{ver} Available"),
                                     if release.notes.is_empty() {
-                                        "New RustBlox update ready. Click below to update inside Settings."
+                                        "New BloxLite update ready. Click below to update inside Settings."
                                             .to_string()
                                     } else {
                                         release
                                             .notes
                                             .lines()
                                             .find(|l| !l.trim().is_empty())
-                                            .unwrap_or("New RustBlox update ready.")
+                                            .unwrap_or("New BloxLite update ready.")
                                             .trim()
                                             .chars()
                                             .take(90)
@@ -2399,7 +2483,7 @@ impl RustBlox {
                             self.app_update_error = if manual { Some(e.clone()) } else { None };
                             if manual {
                                 self.app_update_status = None;
-                                self.status = format!("RustBlox update check failed: {e}");
+                                self.status = format!("BloxLite update check failed: {e}");
                             }
                         }
                     }
@@ -3075,9 +3159,9 @@ impl RustBlox {
             self.last_ram_trim_check = Some(Instant::now());
             let _ = crate::telemetry::trim_process_memory();
             if let Some(mb) = crate::telemetry::current_process_ram_mb() {
-                self.status = format!("Trimmed RustBlox RAM ({mb:.0} MB in use)");
+                self.status = format!("Trimmed BloxLite RAM ({mb:.0} MB in use)");
             } else {
-                self.status = "Trimmed RustBlox RAM caches".to_string();
+                self.status = "Trimmed BloxLite RAM caches".to_string();
             }
             return;
         }
@@ -3179,8 +3263,8 @@ impl RustBlox {
                 .unwrap_or_else(|| "Playing Roblox".to_string());
             let state = match known_game.as_ref() {
                 Some(g) if !g.creator.trim().is_empty() => format!("By {}", g.creator),
-                _ if self.active_roblox_place_id.is_none() => "Launching via RustBlox".to_string(),
-                _ => "In-game via RustBlox".to_string(),
+                _ if self.active_roblox_place_id.is_none() => "Launching via BloxLite".to_string(),
+                _ => "In-game via BloxLite".to_string(),
             };
             let large_text = known_game
                 .as_ref()
@@ -3221,13 +3305,16 @@ impl RustBlox {
                 Page::Profile | Page::Friend(_) => ("Viewing Profile".to_string(), None, None),
                 Page::AddFriend => ("Adding Friends".to_string(), None, None),
                 Page::Notifications => ("Notifications".to_string(), None, None),
+                Page::Inventory => ("Browsing Inventory".to_string(), None, None),
+                Page::Communities => ("Browsing Communities".to_string(), None, None),
+                Page::Messages => ("Checking Messages".to_string(), None, None),
                 Page::Settings => ("Settings".to_string(), None, None),
                 Page::Login => ("Signing in".to_string(), None, None),
             };
             self.discord_rpc.sync(
                 cfg,
                 Some(DiscordActivity {
-                    details: "Browsing RustBlox".to_string(),
+                    details: "Browsing BloxLite".to_string(),
                     state,
                     start_epoch_secs: self.app_started_epoch_secs,
                     large_image,
@@ -3259,10 +3346,10 @@ impl RustBlox {
             (None, None) => "Not signed in".to_string(),
         };
         let tooltip = match (&playing_name, &user_tag) {
-            (Some(game), Some(user)) => format!("RustBlox ({user}) — Playing {game}"),
-            (Some(game), None) => format!("RustBlox — Playing {game}"),
-            (None, Some(user)) => format!("RustBlox — {user}"),
-            (None, None) => "RustBlox".to_string(),
+            (Some(game), Some(user)) => format!("BloxLite ({user}) — Playing {game}"),
+            (Some(game), None) => format!("BloxLite — Playing {game}"),
+            (None, Some(user)) => format!("BloxLite — {user}"),
+            (None, None) => "BloxLite".to_string(),
         };
         TrayState {
             enabled: self.settings.tray_enabled,
@@ -3283,7 +3370,7 @@ impl RustBlox {
         self.sync_tray_state();
         if show_balloon && self.settings.tray_enabled {
             self.tray.show_balloon(
-                "RustBlox is still running",
+                "BloxLite is still running",
                 "Minimized to the system tray. Right-click the icon to quit.",
             );
         }
@@ -3454,13 +3541,22 @@ impl eframe::App for RustBlox {
                 .iter()
                 .filter(|n| !n.read)
                 .count();
+            // Roblox-style wide sidebar with labelled rows; shrinks to icon
+            // tiles when the window is narrow so games keep their room.
+            let wide_nav = ui.available_width() >= 1040.0;
             egui::Panel::left("nav")
                 .resizable(false)
-                .exact_size(78.0)
+                .exact_size(if wide_nav { 232.0 } else { 78.0 })
                 .show_separator_line(self.settings.glass_edition)
-                .frame(egui::Frame::new().fill(chrome_fill).inner_margin(4))
+                .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin {
+                    left: 12,
+                    right: 12,
+                    top: 8,
+                    bottom: 8,
+                }))
                 .show(ui, |ui| {
-                    ui.add_space(10.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(12.0);
                     let page = &self.page;
                     if nav_item(ui, NavIcon::Home, "Home", matches!(page, Page::Home)) {
                         acts.push(Action::Go(Page::Home));
@@ -3471,8 +3567,31 @@ impl eframe::App for RustBlox {
                     if nav_item(ui, NavIcon::Profile, "Profile", matches!(page, Page::Profile)) {
                         acts.push(Action::Go(Page::Profile));
                     }
+                    if nav_item(
+                        ui,
+                        NavIcon::Friends,
+                        "Friends",
+                        matches!(page, Page::AddFriend | Page::Friend(_)),
+                    ) {
+                        acts.push(Action::OpenAddFriend);
+                        acts.push(Action::SelectSocialTab(SocialTab::Friends));
+                    }
+                    if nav_item(ui, NavIcon::Messages, "Messages", matches!(page, Page::Messages)) {
+                        acts.push(Action::Go(Page::Messages));
+                    }
                     if nav_item(ui, NavIcon::Avatar, "Avatar", matches!(page, Page::Avatar)) {
                         acts.push(Action::Go(Page::Avatar));
+                    }
+                    if nav_item(ui, NavIcon::Inventory, "Inventory", matches!(page, Page::Inventory)) {
+                        acts.push(Action::Go(Page::Inventory));
+                    }
+                    if nav_item(
+                        ui,
+                        NavIcon::Communities,
+                        "Communities",
+                        matches!(page, Page::Communities),
+                    ) {
+                        acts.push(Action::Go(Page::Communities));
                     }
                     if nav_item_badged(
                         ui,
@@ -3507,10 +3626,10 @@ impl eframe::App for RustBlox {
                 ui.horizontal(|ui| {
                     let logo_img = ui.add(
                         egui::Image::new(egui::include_image!("../assets/logo.png"))
-                            .fit_to_exact_size(egui::vec2(30.0, 30.0))
+                            .fit_to_exact_size(egui::vec2(32.0, 32.0))
                             .sense(if logged_in { Sense::click() } else { Sense::hover() }),
                     );
-                    let logo_lbl = brand_title(ui, 21.0, logged_in);
+                    let logo_lbl = brand_title(ui, 22.0, logged_in);
                     if logged_in
                         && (logo_img
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -3532,9 +3651,9 @@ impl eframe::App for RustBlox {
 
                         egui::Frame::new()
                             .fill(p.surface_bg)
-                            .stroke(egui::Stroke::new(1.2, p.text_border))
-                            .corner_radius(18)
-                            .inner_margin(egui::Margin::symmetric(14, 6))
+                            .stroke(egui::Stroke::new(1.0, p.border))
+                            .corner_radius(8)
+                            .inner_margin(egui::Margin::symmetric(12, 7))
                             .show(ui, |ui| {
                                 ui.set_width(search_w);
                                 ui.horizontal(|ui| {
@@ -3580,9 +3699,9 @@ impl eframe::App for RustBlox {
                                 .color(p.text),
                         )
                         .fill(p.surface_bg)
-                        .stroke(egui::Stroke::new(1.2, p.text_border))
-                        .corner_radius(18)
-                        .min_size(egui::vec2(0.0, 30.0));
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(8)
+                        .min_size(egui::vec2(0.0, 32.0));
                         if ui
                             .add(url_btn)
                             .on_hover_text(
@@ -3895,6 +4014,9 @@ impl eframe::App for RustBlox {
                                 Page::Notifications => (8, 0),
                                 Page::Settings => (9, 0),
                                 Page::Login => (10, 0),
+                                Page::Inventory => (11, self.inventory_tab as u64),
+                                Page::Communities => (12, 0),
+                                Page::Messages => (13, 0),
                             };
                             let anim_state_id = egui::Id::NULL.with("page_transition_state");
                             let now = ui.input(|i| i.time);
@@ -3931,6 +4053,9 @@ impl eframe::App for RustBlox {
                                 Page::Notifications => self.page_notifications(ui, &mut acts),
                                 Page::Settings => self.page_settings(ui, &mut acts),
                                 Page::Login => self.page_login(ui, &mut acts),
+                                Page::Inventory => self.page_inventory(ui, &mut acts),
+                                Page::Communities => self.page_communities(ui, &mut acts),
+                                Page::Messages => self.page_messages(ui, &mut acts),
                             }
                         }
                     });
@@ -4409,6 +4534,14 @@ impl eframe::App for RustBlox {
                 Action::LoadMoreServers(uid, pid) => {
                     self.load_game_servers(uid, pid, true);
                 }
+                Action::SelectInventoryTab(tab) => {
+                    self.inventory_tab = tab;
+                    if !self.inventory_items.contains_key(&tab) {
+                        self.load_inventory(tab, false);
+                    }
+                }
+                Action::LoadInventory(tab, append) => self.load_inventory(tab, append),
+                Action::LoadCommunities => self.load_communities(),
                 Action::OpenAddFriend => {
                     if !matches!(self.page, Page::AddFriend) {
                         self.back = self.page.clone();
