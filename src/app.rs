@@ -2586,6 +2586,10 @@ impl RustBlox {
         }
         let uid = g.universe_id;
         let cookie = self.cookie.clone();
+        if let Some(c) = cookie.clone() {
+            // Get ready to launch while the player looks at the game page.
+            std::thread::spawn(move || crate::api::prewarm_launch(&c));
+        }
         self.request_thumbs(vec![uid]);
         self.game_tab = GameTab::About;
         self.game_extra = None;

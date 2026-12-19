@@ -28,7 +28,7 @@ use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 use crate::api::{enc, post_csrf};
 use crate::auth::{data_dir, load_settings};
-use crate::types::Msg;
+use crate::types::{Msg, Settings};
 use eframe::egui;
 
 pub const CMD_KEY: &str = r"Software\Classes\roblox-player\shell\open\command";
@@ -678,14 +678,23 @@ pub struct LaunchedGame {
     pub launched_ms: u64,
 }
 
-pub fn launch_from_uri(uri: &str, preclean_tray: bool) -> Result<LaunchedGame, String> {
+/// Everything that must happen before Roblox starts: find the player, write
+/// FastFlags once, and close a leftover Roblox tray process.
+fn prepare_launch(preclean_tray: bool) -> Result<(PathBuf, Settings), String> {
     let settings = load_settings();
-    let _ = apply_fps_setting(settings.target_fps);
-    if preclean_tray && settings.auto_close_roblox && close_tray_roblox_processes() > 0 {
-        thread::sleep(Duration::from_millis(100));
-    }
     let player = find_player()
         .ok_or("Roblox is not installed. Install it once from roblox.com first.")?;
+    if let Some(dir) = player.parent() {
+        let cfg = crate::fastflags::load_fastflags();
+        let _ = crate::fastflags::sync_to_version_dir(dir, &cfg, settings.target_fps, &[]);
+    }
+    if preclean_tray && settings.auto_close_roblox && close_tray_roblox_processes() > 0 {
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok((player, settings))
+}
+
+fn spawn_player(player: &Path, uri: &str) -> Result<LaunchedGame, String> {
     let launched_ms = now_unix_ms();
     let child = Command::new(player)
         .arg(uri)
@@ -695,6 +704,11 @@ pub fn launch_from_uri(uri: &str, preclean_tray: bool) -> Result<LaunchedGame, S
         pid: child.id(),
         launched_ms,
     })
+}
+
+pub fn launch_from_uri(uri: &str, preclean_tray: bool) -> Result<LaunchedGame, String> {
+    let (player, _) = prepare_launch(preclean_tray)?;
+    spawn_player(&player, uri)
 }
 
 const STILL_ACTIVE_CODE: u32 = 259;
@@ -813,7 +827,7 @@ fn watch_game_process(pid: u32, launched_ms: u64) {
     let mut last_lookup: Option<Instant> = None;
     let mut tail: Option<LogTail> = None;
     while proc.alive() {
-        if tail.is_none() && last_lookup.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+        if tail.is_none() && last_lookup.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
             last_lookup = Some(Instant::now());
             let (_, crash_logs) = enumerate_roblox_processes();
             let path = match crash_logs.get(&pid) {
@@ -833,12 +847,13 @@ fn watch_game_process(pid: u32, launched_ms: u64) {
             tail = path.map(LogTail::new);
         }
         if tail.as_mut().is_some_and(LogTail::poll_game_ended) {
-            if terminate_roblox_process(pid) {
+            // The setting may have been turned off while the game was running.
+            if load_settings().auto_close_roblox && terminate_roblox_process(pid) {
                 crate::auth::log(&format!("Game ended: closed Roblox app (pid {pid})."));
             }
             return;
         }
-        thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -921,6 +936,8 @@ fn launch_authenticated_target(
     private_server_code: Option<&str>,
     cookie: &str,
 ) -> Result<String, String> {
+    // Get Roblox ready on another thread while the launch ticket is fetched.
+    let prep = thread::spawn(|| prepare_launch(true));
     let resp = post_csrf(
         "https://auth.roblox.com/v1/authentication-ticket",
         serde_json::json!({}),
@@ -939,8 +956,14 @@ fn launch_authenticated_target(
         "roblox-player:1+launchmode:play+gameinfo:{ticket}+launchtime:{ms}+placelauncherurl:{}+robloxLocale:en_us+gameLocale:en_us",
         enc(&launcher_url)
     );
-    let _ = crate::fastflags::sync_saved_fastflags_before_launch();
-    launch_from_uri(&uri, true)?;
+    let (player, settings) = prep
+        .join()
+        .map_err(|_| "Could not prepare Roblox for launch".to_string())??;
+    let game = spawn_player(&player, &uri)?;
+    if settings.auto_close_roblox {
+        // Close the Roblox app the instant this game ends.
+        thread::spawn(move || wait_for_game_end(game));
+    }
     Ok(if private_server_code.is_some_and(|s| !s.trim().is_empty()) {
         "Joining private server...".to_string()
     } else if job_id.is_some_and(|s| !s.trim().is_empty()) {
