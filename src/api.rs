@@ -1289,33 +1289,89 @@ pub fn favorite_game_api(universe_id: u64, is_fav: bool, cookie: &str) -> Result
     Ok(())
 }
 
+/// Card thumbnail size. Cards are at most ~300 px wide, so 480x270 stays sharp at 150 %
+/// scaling while being well under half the pixels of 768x432.
+const WIDE_THUMB_SIZE: &str = "480x270";
+const ICON_THUMB_SIZE: &str = "256x256";
+
+#[derive(Clone, Copy)]
+enum ThumbKind {
+    Wide,
+    Icon,
+}
+
+/// One thumbnails API call. Returns finished URLs and the ids Roblox is still rendering.
+fn thumb_batch(kind: ThumbKind, ids: &[u64], format: &str) -> Result<(HashMap<u64, String>, Vec<u64>), String> {
+    let list = join(ids);
+    let url = match kind {
+        ThumbKind::Wide => format!(
+            "https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={list}&countPerUniverse=1&defaults=true&size={WIDE_THUMB_SIZE}&format={format}&isCircular=false"
+        ),
+        ThumbKind::Icon => format!(
+            "https://thumbnails.roblox.com/v1/games/icons?universeIds={list}&returnPolicy=PlaceHolder&size={ICON_THUMB_SIZE}&format={format}&isCircular=false"
+        ),
+    };
+    let v = get_json(&url)?;
+    let data = v["data"].as_array().ok_or("thumbnail response had no data")?;
+    let mut found = HashMap::new();
+    let mut pending = Vec::new();
+    for d in data {
+        let (id, item) = match kind {
+            ThumbKind::Wide => (d["universeId"].as_u64(), &d["thumbnails"][0]),
+            ThumbKind::Icon => (d["targetId"].as_u64(), d),
+        };
+        let Some(id) = id else { continue };
+        match item["imageUrl"].as_str().filter(|u| !u.is_empty()) {
+            Some(u) if item["state"].as_str() != Some("Pending") => {
+                found.insert(id, u.to_string());
+            }
+            _ if item["state"].as_str() == Some("Pending") => pending.push(id),
+            _ => {}
+        }
+    }
+    Ok((found, pending))
+}
+
+/// WebP is a fraction of the size of PNG for the same picture. Fall back to PNG if the
+/// endpoint ever refuses WebP, and give images Roblox is still rendering one retry.
+fn thumb_urls(kind: ThumbKind, ids: &[u64]) -> HashMap<u64, String> {
+    let fetch = |ids: &[u64]| {
+        thumb_batch(kind, ids, "Webp").or_else(|_| thumb_batch(kind, ids, "Png"))
+    };
+    let Ok((mut found, pending)) = fetch(ids) else {
+        return HashMap::new();
+    };
+    if !pending.is_empty() {
+        thread::sleep(Duration::from_millis(1200));
+        if let Ok((more, _)) = fetch(&pending) {
+            found.extend(more);
+        }
+    }
+    found
+}
+
 pub fn fetch_thumbs(ids: Vec<u64>) -> Msg {
     let mut wide = HashMap::new();
     let mut icon = HashMap::new();
-    for chunk in ids.chunks(50) {
-        let list = join(chunk);
-        if let Ok(v) = get_json(&format!(
-            "https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={list}&countPerUniverse=1&defaults=true&size=768x432&format=Png&isCircular=false"
-        )) {
-            for d in v["data"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(url)) = (
-                    d["universeId"].as_u64(),
-                    d["thumbnails"][0]["imageUrl"].as_str(),
-                ) {
-                    wide.insert(id, url.to_string());
-                }
+    // Every batch (wide + icon, per 50 games) runs at the same time instead of one by one.
+    thread::scope(|s| {
+        let jobs: Vec<_> = ids
+            .chunks(50)
+            .flat_map(|chunk| {
+                [
+                    (ThumbKind::Wide, s.spawn(move || thumb_urls(ThumbKind::Wide, chunk))),
+                    (ThumbKind::Icon, s.spawn(move || thumb_urls(ThumbKind::Icon, chunk))),
+                ]
+            })
+            .collect();
+        for (kind, job) in jobs {
+            let urls = job.join().unwrap_or_default();
+            match kind {
+                ThumbKind::Wide => wide.extend(urls),
+                ThumbKind::Icon => icon.extend(urls),
             }
         }
-        if let Ok(v) = get_json(&format!(
-            "https://thumbnails.roblox.com/v1/games/icons?universeIds={list}&returnPolicy=PlaceHolder&size=256x256&format=Png&isCircular=false"
-        )) {
-            for d in v["data"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(url)) = (d["targetId"].as_u64(), d["imageUrl"].as_str()) {
-                    icon.insert(id, url.to_string());
-                }
-            }
-        }
-    }
+    });
     Msg::Thumbs { wide, icon }
 }
 
