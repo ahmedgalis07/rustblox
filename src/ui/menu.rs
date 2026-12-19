@@ -71,31 +71,31 @@ fn nav_row(
 ) -> bool {
     let p = pal(ui);
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 44.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 52.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let id = ui.scope_id().with(("nav_item", label));
     let hover_t = ui.ctx().animate_bool(id.with("hover"), resp.hovered());
     let sel_t = ui.ctx().animate_bool(id.with("sel"), selected);
     let bg_t = hover_t.max(sel_t);
-    let pill = rect.shrink2(egui::vec2(6.0, 2.0));
+    let pill = rect.shrink2(egui::vec2(4.0, 2.0));
     if bg_t > 0.01 {
         let base_fill = lerp_color(p.hover_bg, p.selected_bg, sel_t);
         ui.painter()
-            .rect_filled(pill, CornerRadius::same(8), base_fill.gamma_multiply(bg_t));
+            .rect_filled(pill, CornerRadius::same(10), base_fill.gamma_multiply(bg_t));
     }
     let color = lerp_color(p.muted, p.text, sel_t.max(hover_t * 0.8));
     let icon_rect = egui::Rect::from_center_size(
-        egui::pos2(pill.left() + 22.0, pill.center().y),
-        egui::vec2(22.0, 22.0),
+        egui::pos2(pill.left() + 26.0, pill.center().y),
+        egui::vec2(24.0, 24.0),
     );
     paint_nav_icon(ui, icon, icon_rect, color, unread, silent);
     let font = if selected {
-        egui::FontId::new(15.0, egui::FontFamily::Name("Bold".into()))
+        egui::FontId::new(16.0, egui::FontFamily::Name("Bold".into()))
     } else {
-        egui::FontId::proportional(15.0)
+        egui::FontId::proportional(16.0)
     };
     ui.painter().text(
-        egui::pos2(icon_rect.right() + 14.0, pill.center().y),
+        egui::pos2(icon_rect.right() + 16.0, pill.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         font,
@@ -110,7 +110,7 @@ fn nav_row(
         );
         let bw = (galley.size().x + 12.0).max(20.0);
         let badge = egui::Rect::from_center_size(
-            egui::pos2(pill.right() - 10.0 - bw * 0.5, pill.center().y),
+            egui::pos2(pill.right() - 12.0 - bw * 0.5, pill.center().y),
             egui::vec2(bw, 18.0),
         );
         ui.painter().rect_filled(badge, CornerRadius::same(9), RED);

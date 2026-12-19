@@ -3443,17 +3443,17 @@ impl eframe::App for RustBlox {
             let wide_nav = ui.available_width() >= 1040.0;
             egui::Panel::left("nav")
                 .resizable(false)
-                .exact_size(if wide_nav { 196.0 } else { 78.0 })
+                .exact_size(if wide_nav { 232.0 } else { 78.0 })
                 .show_separator_line(self.settings.glass_edition)
                 .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin {
-                    left: 6,
-                    right: 6,
-                    top: 4,
-                    bottom: 4,
+                    left: 12,
+                    right: 12,
+                    top: 8,
+                    bottom: 8,
                 }))
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add_space(10.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(12.0);
                     let page = &self.page;
                     if nav_item(ui, NavIcon::Home, "Home", matches!(page, Page::Home)) {
                         acts.push(Action::Go(Page::Home));
