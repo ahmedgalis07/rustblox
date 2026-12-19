@@ -232,6 +232,17 @@ pub struct User {
     pub verified: bool,
 }
 
+/// A Roblox community (group) the signed-in user belongs to.
+#[derive(Clone, Debug, Default)]
+pub struct Community {
+    pub id: u64,
+    pub name: String,
+    pub members: u64,
+    pub role: String,
+    pub verified: bool,
+    pub icon: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Profile {
     pub user: User,
@@ -529,7 +540,11 @@ pub enum NavIcon {
     Home,
     Charts,
     Profile,
+    Friends,
+    Messages,
     Avatar,
+    Inventory,
+    Communities,
     Notifications,
     Settings,
 }
@@ -544,6 +559,9 @@ pub enum Page {
     AddFriend,
     Profile,
     Avatar,
+    Inventory,
+    Communities,
+    Messages,
     Notifications,
     Settings,
     Login,
@@ -677,6 +695,9 @@ pub enum Action {
     RefreshServers(u64, u64),
     LoadMoreServers(u64, u64),
     SelectAvatarTab(AvatarTab),
+    SelectInventoryTab(AvatarTab),
+    LoadInventory(AvatarTab, bool),
+    LoadCommunities,
     RefreshAvatar,
     RefreshAvatarTab(AvatarTab),
     LoadMoreAvatarTab(AvatarTab),
@@ -740,6 +761,8 @@ pub enum Msg {
     AvatarLoaded(Result<(AvatarState, Vec<PaletteColor>), String>),
     AvatarInventory(AvatarTab, bool, Result<(Vec<AvatarAsset>, Option<String>), String>),
     AvatarOutfits(u32, Result<(Vec<OutfitItem>, bool), String>),
+    InventoryLoaded(AvatarTab, bool, Result<(Vec<AvatarAsset>, Option<String>), String>),
+    CommunitiesLoaded(Result<Vec<Community>, String>),
     OutfitActionDone(Result<String, String>),
     AvatarApplied(u64, Result<(AvatarState, String, String, String), String>),
     Avatar3DLoaded(u64, Result<(avatar_3d::Avatar3DModel, Vec<(String, Vec<u8>)>), String>),

@@ -149,6 +149,13 @@ pub struct RustBlox {
     pub avatar_seq: u64,
     pub avatar_err: Option<String>,
     pub avatar_tab: AvatarTab,
+    pub inventory_tab: AvatarTab,
+    pub inventory_items: HashMap<AvatarTab, Vec<AvatarAsset>>,
+    pub inventory_cursors: HashMap<AvatarTab, Option<String>>,
+    pub inventory_loading: HashSet<AvatarTab>,
+    pub inventory_err: Option<(AvatarTab, String)>,
+    pub communities: Option<Result<Vec<Community>, String>>,
+    pub communities_loading: bool,
     pub avatar_search: String,
     pub avatar_color_target: BodyColorTarget,
     pub avatar_items: HashMap<AvatarTab, Vec<AvatarAsset>>,
@@ -367,6 +374,13 @@ impl RustBlox {
             avatar_seq: 0,
             avatar_err: None,
             avatar_tab: AvatarTab::Wearing,
+            inventory_tab: AvatarTab::Accessories,
+            inventory_items: HashMap::new(),
+            inventory_cursors: HashMap::new(),
+            inventory_loading: HashSet::new(),
+            inventory_err: None,
+            communities: None,
+            communities_loading: false,
             avatar_search: String::new(),
             avatar_color_target: BodyColorTarget::All,
             avatar_items: HashMap::new(),
@@ -441,6 +455,44 @@ impl RustBlox {
             let _ = tx.send(job());
             ctx.request_repaint();
         });
+    }
+
+    pub fn load_inventory(&mut self, tab: AvatarTab, append: bool) {
+        let (Some(cookie), Some(uid)) = (self.cookie.clone(), self.me.as_ref().map(|p| p.user.id))
+        else {
+            return;
+        };
+        if self.inventory_loading.contains(&tab) {
+            return;
+        }
+        let cursor = if append {
+            match self.inventory_cursors.get(&tab).cloned().flatten() {
+                Some(c) => Some(c),
+                None => return,
+            }
+        } else {
+            None
+        };
+        self.inventory_loading.insert(tab);
+        self.spawn(move || {
+            Msg::InventoryLoaded(
+                tab,
+                append,
+                fetch_avatar_inventory(uid, tab, &cookie, cursor.as_deref()),
+            )
+        });
+    }
+
+    pub fn load_communities(&mut self) {
+        let Some(uid) = self.me.as_ref().map(|p| p.user.id) else {
+            return;
+        };
+        if self.communities_loading {
+            return;
+        }
+        self.communities_loading = true;
+        let cookie = self.cookie.clone();
+        self.spawn(move || Msg::CommunitiesLoaded(fetch_user_communities(uid, cookie.as_deref())));
     }
 
     pub fn is_sync_active(started: &Option<Instant>) -> bool {
@@ -993,6 +1045,12 @@ impl RustBlox {
         self.avatar_search.clear();
         self.avatar_color_target = BodyColorTarget::All;
         self.avatar_items.clear();
+        self.inventory_items.clear();
+        self.inventory_cursors.clear();
+        self.inventory_loading.clear();
+        self.inventory_err = None;
+        self.communities = None;
+        self.communities_loading = false;
         self.avatar_cursors.clear();
         self.avatar_items_loading = None;
         self.avatar_items_err = None;
@@ -1882,6 +1940,32 @@ impl RustBlox {
                         Err(e) => {
                             self.avatar_err = Some(e);
                         }
+                    }
+                }
+                Msg::InventoryLoaded(tab, append, r) => {
+                    self.inventory_loading.remove(&tab);
+                    if !logged_in {
+                        continue;
+                    }
+                    match r {
+                        Ok((mut items, next_cursor)) => {
+                            if append {
+                                self.inventory_items.entry(tab).or_default().append(&mut items);
+                            } else {
+                                self.inventory_items.insert(tab, items);
+                            }
+                            self.inventory_cursors.insert(tab, next_cursor);
+                            if self.inventory_err.as_ref().is_some_and(|(t, _)| *t == tab) {
+                                self.inventory_err = None;
+                            }
+                        }
+                        Err(e) => self.inventory_err = Some((tab, e)),
+                    }
+                }
+                Msg::CommunitiesLoaded(r) => {
+                    self.communities_loading = false;
+                    if logged_in {
+                        self.communities = Some(r);
                     }
                 }
                 Msg::AvatarInventory(tab, append, r) => {
@@ -3205,6 +3289,9 @@ impl RustBlox {
                 Page::Profile | Page::Friend(_) => ("Viewing Profile".to_string(), None, None),
                 Page::AddFriend => ("Adding Friends".to_string(), None, None),
                 Page::Notifications => ("Notifications".to_string(), None, None),
+                Page::Inventory => ("Browsing Inventory".to_string(), None, None),
+                Page::Communities => ("Browsing Communities".to_string(), None, None),
+                Page::Messages => ("Checking Messages".to_string(), None, None),
                 Page::Settings => ("Settings".to_string(), None, None),
                 Page::Login => ("Signing in".to_string(), None, None),
             };
@@ -3464,8 +3551,31 @@ impl eframe::App for RustBlox {
                     if nav_item(ui, NavIcon::Profile, "Profile", matches!(page, Page::Profile)) {
                         acts.push(Action::Go(Page::Profile));
                     }
+                    if nav_item(
+                        ui,
+                        NavIcon::Friends,
+                        "Friends",
+                        matches!(page, Page::AddFriend | Page::Friend(_)),
+                    ) {
+                        acts.push(Action::OpenAddFriend);
+                        acts.push(Action::SelectSocialTab(SocialTab::Friends));
+                    }
+                    if nav_item(ui, NavIcon::Messages, "Messages", matches!(page, Page::Messages)) {
+                        acts.push(Action::Go(Page::Messages));
+                    }
                     if nav_item(ui, NavIcon::Avatar, "Avatar", matches!(page, Page::Avatar)) {
                         acts.push(Action::Go(Page::Avatar));
+                    }
+                    if nav_item(ui, NavIcon::Inventory, "Inventory", matches!(page, Page::Inventory)) {
+                        acts.push(Action::Go(Page::Inventory));
+                    }
+                    if nav_item(
+                        ui,
+                        NavIcon::Communities,
+                        "Communities",
+                        matches!(page, Page::Communities),
+                    ) {
+                        acts.push(Action::Go(Page::Communities));
                     }
                     if nav_item_badged(
                         ui,
@@ -3888,6 +3998,9 @@ impl eframe::App for RustBlox {
                                 Page::Notifications => (8, 0),
                                 Page::Settings => (9, 0),
                                 Page::Login => (10, 0),
+                                Page::Inventory => (11, self.inventory_tab as u64),
+                                Page::Communities => (12, 0),
+                                Page::Messages => (13, 0),
                             };
                             let anim_state_id = egui::Id::NULL.with("page_transition_state");
                             let now = ui.input(|i| i.time);
@@ -3924,6 +4037,9 @@ impl eframe::App for RustBlox {
                                 Page::Notifications => self.page_notifications(ui, &mut acts),
                                 Page::Settings => self.page_settings(ui, &mut acts),
                                 Page::Login => self.page_login(ui, &mut acts),
+                                Page::Inventory => self.page_inventory(ui, &mut acts),
+                                Page::Communities => self.page_communities(ui, &mut acts),
+                                Page::Messages => self.page_messages(ui, &mut acts),
                             }
                         }
                     });
@@ -4402,6 +4518,14 @@ impl eframe::App for RustBlox {
                 Action::LoadMoreServers(uid, pid) => {
                     self.load_game_servers(uid, pid, true);
                 }
+                Action::SelectInventoryTab(tab) => {
+                    self.inventory_tab = tab;
+                    if !self.inventory_items.contains_key(&tab) {
+                        self.load_inventory(tab, false);
+                    }
+                }
+                Action::LoadInventory(tab, append) => self.load_inventory(tab, append),
+                Action::LoadCommunities => self.load_communities(),
                 Action::OpenAddFriend => {
                     if !matches!(self.page, Page::AddFriend) {
                         self.back = self.page.clone();
