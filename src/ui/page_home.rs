@@ -13,7 +13,7 @@ impl RustBlox {
             .map(|p| p.friends)
             .unwrap_or(self.friends.len() as u64);
         ui.add_space(16.0);
-        ui.label(RichText::new(format!("Friends ({count})")).size(19.0).strong());
+        ui.label(RichText::new(format!("Friends ({count})")).font(section_title_font()));
         ui.add_space(10.0);
 
         egui::ScrollArea::horizontal()
@@ -103,8 +103,7 @@ impl RustBlox {
                             .add(
                                 egui::Label::new(
                                     RichText::new(format!("{}  \u{203A}", first.title))
-                                        .size(19.0)
-                                        .strong(),
+                                        .font(section_title_font()),
                                 )
                                 .sense(Sense::click()),
                             )
@@ -142,7 +141,7 @@ impl RustBlox {
                     .fit_to_exact_size(egui::vec2(15.0, 15.0))
                     .tint(p.text),
             );
-            ui.label(RichText::new("Favorites").size(20.0).strong());
+            ui.label(RichText::new("Favorites").font(section_title_font()));
             ui.add_space(8.0);
             let add_btn = egui::Button::new(
                 RichText::new("+ Add URL")

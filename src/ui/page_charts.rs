@@ -1,12 +1,11 @@
-﻿use eframe::egui::{self, Color32, RichText};
+﻿use eframe::egui::{self, RichText};
 use crate::app::RustBlox;
-use crate::theme::{pal, GREEN, RED};
+use crate::theme::RED;
 use crate::types::Action;
 use crate::ui::widgets::*;
 
 impl RustBlox {
     pub fn page_charts(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Action>) {
-        let p = pal(ui);
         let syncing = Self::is_sync_active(&self.sorts_sync_started);
         ui.add_space(12.0);
         ui.horizontal(|ui| {
@@ -31,15 +30,8 @@ impl RustBlox {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                     for (i, s) in sorts.iter().enumerate() {
                         let active = self.chart == i;
-                        let btn = egui::Button::new(
-                            RichText::new(&s.title)
-                                .size(14.0)
-                                .strong()
-                                .color(if active { Color32::WHITE } else { p.text }),
-                        )
-                        .fill(if active { GREEN } else { p.surface_bg })
-                        .corner_radius(18);
-                        if ui.add(btn).clicked() {
+                        let btn = chip(ui, &s.title, active);
+                        if btn.clicked() {
                             self.chart = i;
                         }
                     }

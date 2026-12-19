@@ -334,7 +334,7 @@ where
 pub fn show_startup_error_dialog(app_name: &str, details: &str, log_path: &str) {
     let title = format!("{app_name} — Unable to Start");
     let body = format!(
-        "RustBlox could not initialize any graphics backend on this PC.\n\n\
+        "BloxLite could not initialize any graphics backend on this PC.\n\n\
          Tried renderers:\n- {details}\n\n\
          Tip: Make sure your GPU drivers are installed/enabled, or try updating DirectX / OpenGL drivers.\n\n\
          Diagnostic log saved to:\n{log_path}"

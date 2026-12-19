@@ -984,11 +984,11 @@ pub fn handler_status() -> String {
     if let Ok(me) = env::current_exe() {
         let mine = format!("\"{}\" \"%1\"", me.display());
         if current.eq_ignore_ascii_case(&mine) {
-            return "rustblox (this app)".to_string();
+            return "BloxLite (this app)".to_string();
         }
     }
     if current.to_ascii_lowercase().contains("rustblox") {
-        "rustblox (another path)".to_string()
+        "BloxLite (another path)".to_string()
     } else {
         "Default Roblox launcher".to_string()
     }
@@ -1007,7 +1007,7 @@ pub fn register() -> Result<String, String> {
     }
     fs::write(data_dir().join("original_command.txt"), &current).map_err(|e| e.to_string())?;
     key.set_value("", &mine).map_err(|e| e.to_string())?;
-    Ok("rustblox now opens Roblox links".to_string())
+    Ok("BloxLite now opens Roblox links".to_string())
 }
 
 pub fn restore() -> Result<String, String> {

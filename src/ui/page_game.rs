@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense};
 use crate::api::format_commas;
 use crate::app::RustBlox;
-use crate::theme::{accent_color, compact, is_dark_color, pal, GREEN, ORANGE, RED};
+use crate::theme::{accent_color, compact, is_dark_color, pal, GREEN, ORANGE, RED, ROBLOX_BLUE};
 use crate::types::{Action, Game, GameTab, ServerItem, ServerSort};
 use crate::ui::widgets::*;
 
@@ -184,8 +184,8 @@ impl RustBlox {
                                             .strong()
                                             .color(Color32::WHITE),
                                     )
-                                    .fill(GREEN)
-                                    .corner_radius(10);
+                                    .fill(ROBLOX_BLUE)
+                                    .corner_radius(8);
                                     if ui.add(play).clicked() {
                                         acts.push(Action::Play(g.clone()));
                                     }
