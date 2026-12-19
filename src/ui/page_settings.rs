@@ -317,10 +317,12 @@ impl RustBlox {
                     || self.settings.roblox_ram_limit_mb != prev_ram
                 {
                     save_settings(&self.settings);
+                    // Re-sync FastFlags so low texture quality follows the RAM limit.
+                    let _ = apply_fps_setting(self.settings.target_fps);
                 }
                 small_text(
                     ui,
-                    "Hard-caps Roblox's total CPU use and keeps it on fewer cores at lower priority. The RAM limit caps physical memory in use: above it Windows moves memory out rather than refusing it, so Roblox may slow down in very large games but won't crash. Applies to a running game within a few seconds. Uses standard Windows limits, nothing is injected into Roblox."
+                    "Hard-caps Roblox's total CPU use and keeps it on fewer cores at lower priority. The RAM limit also switches Roblox to its lowest texture quality (applies next time Roblox starts) and caps physical memory in use: above it Windows moves memory out rather than refusing it, so Roblox may slow down in very large games but won't crash. Applies to a running game within a few seconds. Uses standard Windows limits, nothing is injected into Roblox."
                         .to_string(),
                 );
                 let status = crate::roblox_perf::LAST_LIMIT_STATUS
