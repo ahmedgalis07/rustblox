@@ -2166,6 +2166,7 @@ impl RustBlox {
                     };
                 }
                 Msg::RobloxAppClosed => {
+                    let game_was_running = self.active_roblox_place_id.is_some();
                     self.active_roblox_place_id = None;
                     self.active_roblox_started_at = None;
                     self.pending_discord_launch = None;
@@ -2176,7 +2177,9 @@ impl RustBlox {
                     {
                         self.status = "Closed Roblox app after session.".to_string();
                     }
-                    if logged_in {
+                    if game_was_running && self.settings.exit_when_game_ends {
+                        self.quit_app();
+                    } else if logged_in {
                         self.sync_saved(true);
                         self.sync_auth_session(true);
                     }
@@ -2205,6 +2208,9 @@ impl RustBlox {
                             None => {
                                 self.active_roblox_place_id = None;
                                 self.active_roblox_started_at = None;
+                                if self.settings.exit_when_game_ends {
+                                    self.quit_app();
+                                }
                             }
                         }
                         self.sync_discord_presence();
@@ -2580,6 +2586,10 @@ impl RustBlox {
         }
         let uid = g.universe_id;
         let cookie = self.cookie.clone();
+        if let Some(c) = cookie.clone() {
+            // Get ready to launch while the player looks at the game page.
+            std::thread::spawn(move || crate::api::prewarm_launch(&c));
+        }
         self.request_thumbs(vec![uid]);
         self.game_tab = GameTab::About;
         self.game_extra = None;
