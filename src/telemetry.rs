@@ -1147,7 +1147,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
                     ui.set_width(ui.available_width());
                     ui.label(
                         RichText::new(format!(
-                            "RustBlox: {:.0} MB RAM  •  {:.1}% CPU  •  {:.0} FPS",
+                            "BloxLite: {:.0} MB RAM  •  {:.1}% CPU  •  {:.0} FPS",
                             snap.proc_ram_mb, snap.proc_cpu_pct, snap.fps
                         ))
                         .size(11.5)
@@ -1170,7 +1170,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
 
             // RAM Allocation Cap controls
             ui.horizontal(|ui| {
-                ui.label(RichText::new("RAM Allocation (RustBlox)").size(12.5).strong().color(p.text));
+                ui.label(RichText::new("RAM Allocation (BloxLite)").size(12.5).strong().color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lbl = settings
                         .ram_limit_mb
@@ -1230,7 +1230,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
 
             // CPU Limiter controls
             ui.horizontal(|ui| {
-                ui.label(RichText::new("CPU Limiter (RustBlox)").size(12.5).strong().color(p.text));
+                ui.label(RichText::new("CPU Limiter (BloxLite)").size(12.5).strong().color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lbl = settings
                         .cpu_limit_pct
@@ -1276,7 +1276,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
                 actions.settings_changed = true;
             }
             ui.label(
-                RichText::new("Caps RustBlox app CPU only (Roblox games run uncapped).")
+                RichText::new("Caps BloxLite app CPU only (Roblox games run uncapped).")
                     .size(10.5)
                     .color(p.muted),
             );
@@ -1337,7 +1337,7 @@ pub fn draw_sidebar_telemetry(ui: &mut egui::Ui, settings: &mut Settings) -> Tel
                     });
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("RustBlox").size(11.0).color(p.muted));
+                    ui.label(RichText::new("BloxLite").size(11.0).color(p.muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!(

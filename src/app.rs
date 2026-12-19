@@ -230,7 +230,7 @@ impl RustBlox {
                 } else {
                     "Not signed in".to_string()
                 },
-                tooltip: "RustBlox".to_string(),
+                tooltip: "BloxLite".to_string(),
                 discord_rpc_enabled: settings.discord_rpc_enabled,
             },
             tx.clone(),
@@ -261,7 +261,7 @@ impl RustBlox {
             status: if logged_in {
                 String::new()
             } else {
-                "Sign in with Quick Login to use rustblox.".to_string()
+                "Sign in with Quick Login to use BloxLite.".to_string()
             },
             settings,
             player_path: find_player(),
@@ -2337,23 +2337,23 @@ impl RustBlox {
                             self.app_update_status = Some(format!("Update available: v{ver}"));
                             self.app_update_available = Some(release.clone());
                             if manual {
-                                self.status = format!("RustBlox v{ver} is available!");
+                                self.status = format!("BloxLite v{ver} is available!");
                             }
                             if self.seen_notifications.update_uploads.insert(key) {
                                 save_seen_notifications(&self.seen_notifications);
                                 self.push_toast(
                                     NotificationSource::RustBlox,
                                     ToastKind::UpdateAvailable,
-                                    format!("RustBlox v{ver} Available"),
+                                    format!("BloxLite v{ver} Available"),
                                     if release.notes.is_empty() {
-                                        "New RustBlox update ready. Click below to update inside Settings."
+                                        "New BloxLite update ready. Click below to update inside Settings."
                                             .to_string()
                                     } else {
                                         release
                                             .notes
                                             .lines()
                                             .find(|l| !l.trim().is_empty())
-                                            .unwrap_or("New RustBlox update ready.")
+                                            .unwrap_or("New BloxLite update ready.")
                                             .trim()
                                             .chars()
                                             .take(90)
@@ -2387,7 +2387,7 @@ impl RustBlox {
                             self.app_update_error = if manual { Some(e.clone()) } else { None };
                             if manual {
                                 self.app_update_status = None;
-                                self.status = format!("RustBlox update check failed: {e}");
+                                self.status = format!("BloxLite update check failed: {e}");
                             }
                         }
                     }
@@ -3059,9 +3059,9 @@ impl RustBlox {
             self.last_ram_trim_check = Some(Instant::now());
             let _ = crate::telemetry::trim_process_memory();
             if let Some(mb) = crate::telemetry::current_process_ram_mb() {
-                self.status = format!("Trimmed RustBlox RAM ({mb:.0} MB in use)");
+                self.status = format!("Trimmed BloxLite RAM ({mb:.0} MB in use)");
             } else {
-                self.status = "Trimmed RustBlox RAM caches".to_string();
+                self.status = "Trimmed BloxLite RAM caches".to_string();
             }
             return;
         }
@@ -3163,8 +3163,8 @@ impl RustBlox {
                 .unwrap_or_else(|| "Playing Roblox".to_string());
             let state = match known_game.as_ref() {
                 Some(g) if !g.creator.trim().is_empty() => format!("By {}", g.creator),
-                _ if self.active_roblox_place_id.is_none() => "Launching via RustBlox".to_string(),
-                _ => "In-game via RustBlox".to_string(),
+                _ if self.active_roblox_place_id.is_none() => "Launching via BloxLite".to_string(),
+                _ => "In-game via BloxLite".to_string(),
             };
             let large_text = known_game
                 .as_ref()
@@ -3211,7 +3211,7 @@ impl RustBlox {
             self.discord_rpc.sync(
                 cfg,
                 Some(DiscordActivity {
-                    details: "Browsing RustBlox".to_string(),
+                    details: "Browsing BloxLite".to_string(),
                     state,
                     start_epoch_secs: self.app_started_epoch_secs,
                     large_image,
@@ -3243,10 +3243,10 @@ impl RustBlox {
             (None, None) => "Not signed in".to_string(),
         };
         let tooltip = match (&playing_name, &user_tag) {
-            (Some(game), Some(user)) => format!("RustBlox ({user}) — Playing {game}"),
-            (Some(game), None) => format!("RustBlox — Playing {game}"),
-            (None, Some(user)) => format!("RustBlox — {user}"),
-            (None, None) => "RustBlox".to_string(),
+            (Some(game), Some(user)) => format!("BloxLite ({user}) — Playing {game}"),
+            (Some(game), None) => format!("BloxLite — Playing {game}"),
+            (None, Some(user)) => format!("BloxLite — {user}"),
+            (None, None) => "BloxLite".to_string(),
         };
         TrayState {
             enabled: self.settings.tray_enabled,
@@ -3267,7 +3267,7 @@ impl RustBlox {
         self.sync_tray_state();
         if show_balloon && self.settings.tray_enabled {
             self.tray.show_balloon(
-                "RustBlox is still running",
+                "BloxLite is still running",
                 "Minimized to the system tray. Right-click the icon to quit.",
             );
         }
@@ -3438,12 +3438,21 @@ impl eframe::App for RustBlox {
                 .iter()
                 .filter(|n| !n.read)
                 .count();
+            // Roblox-style wide sidebar with labelled rows; shrinks to icon
+            // tiles when the window is narrow so games keep their room.
+            let wide_nav = ui.available_width() >= 1040.0;
             egui::Panel::left("nav")
                 .resizable(false)
-                .exact_size(78.0)
+                .exact_size(if wide_nav { 196.0 } else { 78.0 })
                 .show_separator_line(self.settings.glass_edition)
-                .frame(egui::Frame::new().fill(chrome_fill).inner_margin(4))
+                .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin {
+                    left: 6,
+                    right: 6,
+                    top: 4,
+                    bottom: 4,
+                }))
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add_space(10.0);
                     let page = &self.page;
                     if nav_item(ui, NavIcon::Home, "Home", matches!(page, Page::Home)) {
@@ -3491,10 +3500,10 @@ impl eframe::App for RustBlox {
                 ui.horizontal(|ui| {
                     let logo_img = ui.add(
                         egui::Image::new(egui::include_image!("../assets/logo.png"))
-                            .fit_to_exact_size(egui::vec2(30.0, 30.0))
+                            .fit_to_exact_size(egui::vec2(32.0, 32.0))
                             .sense(if logged_in { Sense::click() } else { Sense::hover() }),
                     );
-                    let logo_lbl = brand_title(ui, 21.0, logged_in);
+                    let logo_lbl = brand_title(ui, 22.0, logged_in);
                     if logged_in
                         && (logo_img
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -3516,9 +3525,9 @@ impl eframe::App for RustBlox {
 
                         egui::Frame::new()
                             .fill(p.surface_bg)
-                            .stroke(egui::Stroke::new(1.2, p.text_border))
-                            .corner_radius(18)
-                            .inner_margin(egui::Margin::symmetric(14, 6))
+                            .stroke(egui::Stroke::new(1.0, p.border))
+                            .corner_radius(8)
+                            .inner_margin(egui::Margin::symmetric(12, 7))
                             .show(ui, |ui| {
                                 ui.set_width(search_w);
                                 ui.horizontal(|ui| {
@@ -3564,9 +3573,9 @@ impl eframe::App for RustBlox {
                                 .color(p.text),
                         )
                         .fill(p.surface_bg)
-                        .stroke(egui::Stroke::new(1.2, p.text_border))
-                        .corner_radius(18)
-                        .min_size(egui::vec2(0.0, 30.0));
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(8)
+                        .min_size(egui::vec2(0.0, 32.0));
                         if ui
                             .add(url_btn)
                             .on_hover_text(

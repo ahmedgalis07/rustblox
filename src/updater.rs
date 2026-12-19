@@ -735,7 +735,7 @@ impl eframe::App for RustBloxUpdaterApp {
 
                     ui.add_space(10.0);
                     ui.label(
-                        RichText::new("Updating RustBlox")
+                        RichText::new("Updating BloxLite")
                             .size(18.0)
                             .strong()
                             .color(UPDATER_TEXT_COLOR),
@@ -802,7 +802,7 @@ impl eframe::App for RustBloxUpdaterApp {
                                     }
                                 }
                                 UpdaterPhase::Installing => "Installing update...".to_string(),
-                                UpdaterPhase::Launching => "Starting RustBlox...".to_string(),
+                                UpdaterPhase::Launching => "Starting BloxLite...".to_string(),
                                 UpdaterPhase::Failed(_) => String::new(),
                             };
                             ui.add(
@@ -839,7 +839,7 @@ pub fn run_updater_window(args: UpdaterArgs) -> eframe::Result<()> {
         centered: true,
         ..Default::default()
     };
-    crate::graphics::run_native_with_fallback("Updating RustBlox", options, &[], move |cc| {
+    crate::graphics::run_native_with_fallback("Updating BloxLite", options, &[], move |cc| {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         install_fonts(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx, &settings);

@@ -58,7 +58,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            dark: false,
+            dark: true,
             bg_mode: BgMode::ThemeDefault,
             bg_color: [22, 30, 46],
             bg_wallpaper: String::new(),
@@ -75,7 +75,7 @@ impl Default for Settings {
             glass_edition: false,
             glass_opacity: 0.56,
             glass_highlight: 0.72,
-            corner_roundness: 14,
+            corner_roundness: 10,
             discord_rpc_enabled: true,
             discord_rpc_show_idle: true,
             discord_rpc_app_id: String::new(),
@@ -604,7 +604,7 @@ impl NotificationSource {
     pub fn label(self) -> &'static str {
         match self {
             NotificationSource::RobloxApi => "Roblox API",
-            NotificationSource::RustBlox => "RustBlox",
+            NotificationSource::RustBlox => "BloxLite",
             NotificationSource::Process => "Process",
         }
     }

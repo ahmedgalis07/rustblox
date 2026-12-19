@@ -1,6 +1,6 @@
 ﻿use std::collections::HashMap;
 use eframe::egui::{self, Color32, CornerRadius, Sense, Vec2, RichText};
-use crate::theme::{accent_color, card_frame, compact, lerp_color, pal, BLUE, GREEN, ORANGE};
+use crate::theme::{card_frame, compact, lerp_color, pal, BLUE, GREEN, ORANGE};
 use crate::types::{Action, CardPreview, Game};
 
 pub fn avatar_glass_frame(ui: &egui::Ui, pad: i8) -> egui::Frame {
@@ -136,52 +136,33 @@ pub fn game_stats_row(
     text_size: f32,
     compact_stats: bool,
 ) {
+    // Roblox shows "thumbs-up 92%   person 12.3K" in one muted grey line.
     let p = pal(ui);
-    let custom_bg = ui.visuals().panel_fill == Color32::TRANSPARENT;
-    let dark = ui.visuals().dark_mode;
-    let (stat_color, sub_color) = if custom_bg {
-        (p.text, p.muted)
-    } else if dark {
-        (
-            Color32::from_rgb(226, 231, 240),
-            Color32::from_rgb(190, 198, 210),
-        )
-    } else {
-        (
-            Color32::from_rgb(45, 50, 58),
-            Color32::from_rgb(80, 84, 92),
-        )
-    };
-
+    let stat_color = p.muted;
+    let _ = compact_stats;
     ui.horizontal(|ui| {
-        ui.set_min_height(20.0);
-        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.set_min_height(18.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
         ui.add(
             egui::Image::new(egui::include_image!("../../assets/icon_like.png"))
                 .fit_to_exact_size(egui::vec2(icon_size, icon_size))
                 .tint(stat_color),
         );
-        ui.label(
-            RichText::new(g.rating())
-                .size(text_size)
-                .color(stat_color)
-                .strong(),
-        );
-        let tail = if g.playing > 0 {
-            if compact_stats {
-                format!("•  {}", compact(g.playing))
-            } else {
-                format!("•  {} playing", compact(g.playing))
-            }
-        } else if !compact_stats {
-            "•  Rating".to_string()
-        } else {
-            String::new()
-        };
-        if !tail.is_empty() {
+        ui.label(RichText::new(g.rating()).size(text_size).color(stat_color));
+        if g.playing > 0 {
+            ui.add_space(8.0);
             ui.add(
-                egui::Label::new(RichText::new(tail).size(text_size).color(sub_color)).truncate(),
+                egui::Image::new(egui::include_image!("../../assets/nav_profile.png"))
+                    .fit_to_exact_size(egui::vec2(icon_size, icon_size))
+                    .tint(stat_color),
             );
+            ui.add(
+                egui::Label::new(
+                    RichText::new(compact(g.playing)).size(text_size).color(stat_color),
+                )
+                .truncate(),
+            )
+            .on_hover_text(format!("{} playing now", compact(g.playing)));
         }
     });
 }
@@ -197,25 +178,29 @@ pub fn verified_badge_tip(ui: &mut egui::Ui, size: f32, tip: &str) -> egui::Resp
     ui.add(img).on_hover_text(tip)
 }
 
+pub fn section_title_font() -> egui::FontId {
+    egui::FontId::new(20.0, egui::FontFamily::Name("Bold".into()))
+}
+
 pub fn section(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(16.0);
-    ui.label(RichText::new(text).size(19.0).strong());
-    ui.add_space(6.0);
+    ui.add_space(18.0);
+    ui.label(RichText::new(text).font(section_title_font()));
+    ui.add_space(8.0);
 }
 
 pub fn section_link(ui: &mut egui::Ui, text: &str) -> bool {
     let p = pal(ui);
-    ui.add_space(16.0);
+    ui.add_space(18.0);
     let resp = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let l = ui.add(
-                egui::Label::new(RichText::new(text).size(19.0).strong().color(p.text))
+                egui::Label::new(RichText::new(text).font(section_title_font()).color(p.text))
                     .sense(Sense::click()),
             );
             let arrow = egui::Image::new(egui::include_image!("../../assets/icon_arrow_right.png"))
-                .fit_to_exact_size(egui::vec2(13.0, 13.0))
-                .tint(p.muted);
+                .fit_to_exact_size(egui::vec2(14.0, 14.0))
+                .tint(p.text);
             let a = ui.add(arrow.sense(Sense::click()));
             let clicked = l.clicked() || a.clicked();
             if l.hovered() || a.hovered() {
@@ -224,7 +209,7 @@ pub fn section_link(ui: &mut egui::Ui, text: &str) -> bool {
             clicked
         })
         .inner;
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     resp
 }
 
@@ -238,8 +223,8 @@ pub fn sync_refresh_control(
         let p = pal(ui);
         let btn = egui::Button::new(RichText::new("Refresh").size(13.0).color(p.text))
             .fill(p.surface_bg)
-            .stroke(egui::Stroke::new(1.0, p.border))
-            .corner_radius(16);
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(8);
         if ui
             .add_enabled(!syncing, btn)
             .on_hover_text(tip)
@@ -290,21 +275,31 @@ pub fn game_card(
             let gp = pal(ui);
             let prev_hover = ui.ctx().data(|d| d.get_temp::<bool>(hover_id)).unwrap_or(false);
             let hover_t = ui.ctx().animate_bool(hover_id.with("anim"), prev_hover);
-            let border_col = lerp_color(gp.games_border, accent_color(ui), hover_t * 0.75);
+            // Borderless like Roblox's cards unless the user picked a games
+            // border colour; hovering lifts the card with a soft outline.
             if hover_t > 0.01 {
                 ui.painter().rect_filled(
                     a.rect,
                     CornerRadius::same(8),
-                    Color32::from_white_alpha((hover_t * 14.0).round() as u8),
+                    Color32::from_white_alpha((hover_t * 12.0).round() as u8),
                 );
             }
-            ui.painter().rect_stroke(
-                a.rect,
-                CornerRadius::same(8),
-                egui::Stroke::new(1.2 + hover_t * 0.9, border_col),
-                egui::StrokeKind::Inside,
+            let base_border = gp.games_border;
+            let border_col = lerp_color(
+                base_border,
+                Color32::from_white_alpha(90),
+                hover_t * 0.8,
             );
-            ui.add_space(3.0);
+            let stroke_w = if base_border.a() > 0 { 1.0 } else { hover_t * 1.4 };
+            if border_col.a() > 0 && stroke_w > 0.05 {
+                ui.painter().rect_stroke(
+                    a.rect,
+                    CornerRadius::same(8),
+                    egui::Stroke::new(stroke_w, border_col),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            ui.add_space(4.0);
 
             let max_title_w = if g.creator_verified {
                 (w - badge_size - 6.0).max(40.0)
@@ -501,29 +496,31 @@ pub fn bubble(
             let r = thumb_styled(ui, url, egui::vec2(96.0, 96.0), 48, false);
             let hover_t = ui.ctx().animate_bool(r.id.with("bubble_hover"), r.hovered());
             if plus {
-                ui.painter()
-                    .circle_filled(r.rect.center(), 46.5, p.friends_card_bg);
+                ui.painter().circle_filled(
+                    r.rect.center(),
+                    48.0,
+                    lerp_color(p.surface_bg, p.widget_hovered, hover_t),
+                );
             } else if hover_t > 0.01 {
                 ui.painter().circle_filled(
                     r.rect.center(),
-                    46.5,
-                    Color32::from_white_alpha((hover_t * 14.0).round() as u8),
+                    48.0,
+                    Color32::from_white_alpha((hover_t * 16.0).round() as u8),
                 );
             }
-            let ring_col = lerp_color(
-                p.friends_border,
-                if plus { GREEN } else { accent_color(ui) },
-                hover_t * 0.75,
-            );
-            ui.painter().rect_stroke(
-                r.rect,
-                CornerRadius::same(48),
-                egui::Stroke::new(1.5 + hover_t * 1.0, ring_col),
-                egui::StrokeKind::Inside,
-            );
+            // Only a custom friends colour draws a ring; the default is a
+            // clean disc like the Roblox app.
+            if p.friends_border != p.border {
+                ui.painter().rect_stroke(
+                    r.rect,
+                    CornerRadius::same(48),
+                    egui::Stroke::new(1.5, p.friends_border),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if plus {
                 let c = r.rect.center();
-                let st = egui::Stroke::new(2.8, GREEN);
+                let st = egui::Stroke::new(3.0, p.text);
                 ui.painter().line_segment([c - egui::vec2(13.0, 0.0), c + egui::vec2(13.0, 0.0)], st);
                 ui.painter().line_segment([c - egui::vec2(0.0, 13.0), c + egui::vec2(0.0, 13.0)], st);
             } else if presence > 0 {
@@ -540,6 +537,18 @@ pub fn bubble(
             let display_label = if label.is_empty() { "Player" } else { label };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
+                // Centre the name (and badge) under the avatar disc.
+                let name_w = ui
+                    .painter()
+                    .layout_no_wrap(
+                        display_label.to_owned(),
+                        egui::FontId::proportional(13.0),
+                        p.text,
+                    )
+                    .size()
+                    .x;
+                let total = name_w + if verified { 15.0 } else { 0.0 };
+                ui.add_space(((ui.available_width() - total) * 0.5).max(0.0));
                 ui.add(egui::Label::new(RichText::new(display_label).size(13.0).strong()).truncate());
                 if verified {
                     verified_badge_tip(ui, 12.0, "Verified");

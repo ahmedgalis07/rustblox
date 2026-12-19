@@ -101,7 +101,7 @@ pub fn build_set_activity_payload(
             let mut obj = serde_json::Map::new();
             obj.insert(
                 "details".to_string(),
-                Value::String(sanitize_rpc_text(&a.details, "RustBlox")),
+                Value::String(sanitize_rpc_text(&a.details, "BloxLite")),
             );
             obj.insert(
                 "state".to_string(),
@@ -150,7 +150,7 @@ pub fn build_set_activity_payload(
             {
                 assets.insert(
                     "small_text".to_string(),
-                    Value::String(sanitize_rpc_text(txt, "RustBlox")),
+                    Value::String(sanitize_rpc_text(txt, "BloxLite")),
                 );
             }
             if !assets.is_empty() {
