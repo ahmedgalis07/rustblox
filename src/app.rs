@@ -213,6 +213,7 @@ impl RustBlox {
         let cookie = load_cookie();
         let logged_in = cookie.is_some();
         let mut settings = load_settings();
+        let (saved_wide, saved_icon) = crate::image_cache::load_thumb_urls(&data_dir());
         let startup_live = is_windows_startup_enabled();
         if startup_live {
             sync_windows_startup_path_if_enabled(settings.start_minimized_to_tray);
@@ -284,8 +285,8 @@ impl RustBlox {
             recent: Vec::new(),
             fav_ids: read_ids("favorites.txt"),
             favs: Vec::new(),
-            wide: HashMap::new(),
-            icon: HashMap::new(),
+            wide: saved_wide,
+            icon: saved_icon,
             requested: HashMap::new(),
             game_video_ids: HashMap::new(),
             video_id_requested: HashSet::new(),
@@ -952,8 +953,9 @@ impl RustBlox {
         self.sorts = None;
         self.recent.clear();
         self.favs.clear();
-        self.wide.clear();
-        self.icon.clear();
+        // Thumbnails are not tied to an account: keep last session's URLs so the
+        // next sign-in draws cards straight from the disk cache.
+        (self.wide, self.icon) = crate::image_cache::load_thumb_urls(&data_dir());
         self.requested.clear();
         self.game_video_ids.clear();
         self.video_id_requested.clear();
@@ -1571,6 +1573,10 @@ impl RustBlox {
                         }
                         self.icon.insert(uid, url);
                     }
+                    // Pull every card's picture onto disk behind the on-screen ones,
+                    // so scrolling and switching tabs never waits on the network.
+                    crate::image_cache::prefetch(self.wide.values().chain(self.icon.values()));
+                    crate::image_cache::save_thumb_urls(&data_dir(), &self.wide, &self.icon);
                     self.sync_discord_presence();
                 }
                 Msg::MyProfile(r) => {

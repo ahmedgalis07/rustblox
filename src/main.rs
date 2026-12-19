@@ -7,6 +7,7 @@ mod avatar_3d;
 mod discord_rpc;
 mod fastflags;
 mod graphics;
+mod image_cache;
 mod roblox_process;
 mod telemetry;
 mod theme;
@@ -69,6 +70,7 @@ fn main() -> eframe::Result<()> {
     };
     let res = graphics::run_native_with_fallback("rustblox", options, &args, move |cc| {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        image_cache::install(&cc.egui_ctx, &auth::data_dir());
         Ok(Box::new(RustBlox::new(cc, start_in_tray)))
     });
     if let Err(ref e) = res {
